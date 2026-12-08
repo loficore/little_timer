@@ -239,6 +239,12 @@ dbus-run-session -- bash -c '
             ;;
     esac
 
+    # Xvfb 没有可用的 dmabuf/EGL 路径，WebKitGTK 在 webview_navigate 里会偶发
+    # SIGABRT（CI 上稳定复现过）。默认关掉 dmabuf，改走共享内存；需要覆盖时显式 export。
+    if [ "$READY_KIND" = xvfb ]; then
+        export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+    fi
+
     # 默认让 GTK 走 X11：xdotool / x11grab 才能找到窗口。需要原生 Wayland
     # 时设 LT_HEADLESS_GDK_BACKEND=wayland（输入注入需 portal 或 ydotool）。
     export GDK_BACKEND="${LT_HEADLESS_GDK_BACKEND:-x11}"
@@ -275,6 +281,9 @@ dbus-run-session -- bash -c '
             printf "export XAUTHORITY=%q\n" "$XAUTHORITY"
         fi
         printf "export GDK_BACKEND=%q\n" "$GDK_BACKEND"
+        if [ -n "${WEBKIT_DISABLE_DMABUF_RENDERER:-}" ]; then
+            printf "export WEBKIT_DISABLE_DMABUF_RENDERER=%q\n" "$WEBKIT_DISABLE_DMABUF_RENDERER"
+        fi
         printf "export LT_HEADLESS_DISPLAY_KIND=%q\n" "$READY_KIND"
     } > "$LT_HEADLESS_STATE/display.env"
     echo "headless display ready: kind=$READY_KIND DISPLAY=$DISPLAY${WAYLAND_DISPLAY:+ WAYLAND_DISPLAY=$WAYLAND_DISPLAY}"

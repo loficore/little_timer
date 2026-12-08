@@ -25,6 +25,10 @@ WebKit 版本一致的开发 sysroot 上再构建；不要在仓库里写死任�
 
 测量前确认 `127.0.0.1:8080` 空闲（embed webview 的 URL 固定 8080）。
 
+Xvfb 路径下 `webview-headless.sh` 会默认导出 `WEBKIT_DISABLE_DMABUF_RENDERER=1`：
+软件 X 没有可用的 dmabuf/EGL 路径，WebKitGTK 启动时会在 `webview_navigate` 里偶发
+SIGABRT（CI 上稳定复现过）。`measure-webview-memory.sh` 对启动失败最多重试 3 次。
+
 产物结构：
 
 ```

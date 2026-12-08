@@ -138,18 +138,6 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
     }, [audioPreferences]);
 
     useEffect(() => {
-        const html = document.documentElement;
-        if (isRunning && !isPaused) {
-            html.classList.add("breathing-blur");
-        } else {
-            html.classList.remove("breathing-blur");
-        }
-        return () => {
-            html.classList.remove("breathing-blur");
-        };
-    }, [isRunning, isPaused]);
-
-    useEffect(() => {
         if (selectedHabitId) {
             void loadHabitDetail(selectedHabitId);
         }
@@ -441,7 +429,7 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
 
                 <div className="flex flex-1 flex-col items-center justify-center">
                 <div ref={timerDisplayRef} data-testid="timer-display" className="my-clock-glass mb-3 sm:mb-4">
-                                    <div className={`text-[clamp(2.8rem,14vw,8rem)] leading-none font-mono font-semibold time-transition flex items-center justify-center ${timeDisplayStyle === "seven_segment" ? "time-style-seven-segment" : "time-style-classic"} ${timeStateClass} ${isRunning && timeDisplayStyle === "seven_segment" ? "time-running-segment" : ""}`}>
+                                    <div className={`text-[clamp(2.8rem,14vw,8rem)] leading-none font-mono font-semibold time-transition flex items-center justify-center ${timeDisplayStyle === "seven_segment" ? "time-style-seven-segment" : "time-style-classic"} ${timeStateClass}`}>
                        {timeDisplayStyle === "seven_segment" ? (
                             <SevenSegmentDisplay value={timeDisplay} />
                         ) : (

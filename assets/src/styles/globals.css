@@ -10,7 +10,6 @@
   html.light-mode,
   body::before,
   .time-value-swap,
-  .time-running-glow,
   .animate-slideDown,
   .animate-slideUp,
   .animate-fadeIn,
@@ -42,18 +41,6 @@
   }
 }
 
-@keyframes ambientPulse {
-  0%,
-  100% {
-    opacity: 0.42;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.68;
-    transform: scale(1.02);
-  }
-}
-
 @keyframes timeValueSwap {
   0% {
     opacity: 0.92;
@@ -69,24 +56,6 @@
     opacity: 1;
     transform: translateY(0);
     filter: blur(0);
-  }
-}
-
-@keyframes nixieBreath {
-  0%,
-  100% {
-    text-shadow:
-      0 0 4px rgba(255, 178, 100, 0.14),
-      0 0 12px rgba(255, 140, 52, 0.09),
-      0 0 24px rgba(255, 110, 35, 0.05);
-    filter: saturate(1.01);
-  }
-  50% {
-    text-shadow:
-      0 0 6px rgba(255, 182, 108, 0.18),
-      0 0 16px rgba(255, 146, 58, 0.12),
-      0 0 30px rgba(255, 114, 36, 0.07);
-    filter: saturate(1.03);
   }
 }
 
@@ -319,14 +288,6 @@
   top: 68%;
 }
 
-.time-running-glow {
-  animation: nixieBreath 4.6s ease-in-out infinite;
-}
-
-.time-running-segment {
-  animation: segmentBreath 7.8s ease-in-out infinite;
-}
-
 .apexcharts-tooltip,
 .apexcharts-xaxistooltip,
 .apexcharts-yaxistooltip {
@@ -347,16 +308,6 @@ html.light-mode .apexcharts-yaxistooltip {
   background: color-mix(in oklab, var(--my-surface-strong) 98%, #ffffff 2%) !important;
   color: var(--my-on-surface) !important;
   border: 1px solid color-mix(in oklab, var(--my-outline) 72%, transparent) !important;
-}
-
-@keyframes segmentBreath {
-  0%,
-  100% {
-    filter: brightness(1.03);
-  }
-  50% {
-    filter: brightness(1.1);
-  }
 }
 
 @keyframes glow {

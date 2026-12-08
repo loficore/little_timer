@@ -7,7 +7,7 @@
   },
   "max_regression_pct": 15,
   "ceilings": {
-    "timer_cpu_pct": 40,
+    "timer_cpu_pct": 100,
     "soak_slope_mb_per_min": 1.0
   }
 }

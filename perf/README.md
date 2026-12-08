@@ -54,7 +54,9 @@ perf-out/memory-<时间戳>/
 
 - 参考机（真实桌面 + GPU + Mutter）：跑 soak，绝对值与 10 分钟斜率只在这里下结论。
 - CI（ubuntu-latest + Xvfb + 软件渲染）：跑 smoke，只做相对趋势；绝对上限只防
-  「明显爆炸」。
+  「明显爆炸」。Xvfb 下 `timer_cpu_pct` 常见 **80–100%**（一个核），这是软件合成
+  重算 `backdrop-filter` 的成本，不代表 GPU 桌面上的真实开销，禁止拿它和参考机数字
+  横向比较。
 
 ## 预算检查与 CI 门禁
 

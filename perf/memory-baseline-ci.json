@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "scenario": "smoke",
+  "environment": {
+    "runner": "github-ubuntu-24.04",
+    "display": "xvfb",
+    "build": "webview,embed_ui",
+    "webkit": "2.52.6"
+  },
+  "summary": {
+    "idle_pss_mb": 505.6,
+    "timer_pss_mb": 571.6
+  }
+}

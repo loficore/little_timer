@@ -69,12 +69,16 @@ python3 scripts/check-memory-budget.py METRICS BASELINE [--max-regression 0.15] 
 - `--advisory`：超限也只 WARN、退出 0。CI 首版就是 advisory。
 
 `perf/memory-budget-ci.json` 是 CI 环境的阈值与期望环境标签。
-`perf/memory-baseline-ci.json` 是 CI 基线，**由维护者从一次 CI 产物人工确认后提交**，
-当前尚未 bootstrap：
+`perf/memory-baseline-ci.json` 是 CI 基线，**由维护者从一次 CI 产物人工确认后提交**。
+当前基线取自 2026-12-08 首次 `main` 运行（commit `0af7d6d`），只记录 PSS 两项：
+Xvfb 下 `timer_cpu_pct` 在 82–96% 之间波动，相对门禁会被噪声淹没，CPU 由 `ceilings`
+兜底，不做相对比较。
 
-1. PR 上跑一次 `webview-perf` workflow，取 `perf-out/ci` artifact 里的 `metrics.json`；
-2. 人工审阅 summary 与 environment，确认没有明显异常；
-3. 把它作为 `perf/memory-baseline-ci.json` 提交（内容是 metrics.json 的子集即可，
+Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时）：
+
+1. 跑一次 `webview-perf` workflow，取 `perf-out/ci` artifact 里的 `metrics.json`；
+2. 人工审阅 summary 与 environment，确认没有明显异常（建议连着看 3 次）；
+3. 把它作为 `perf/memory-baseline-ci.json` 提交（metrics.json 的子集即可，
    至少包含 `scenario`、`environment`、`summary`）。
 
 更新基线同样走 `workflow_dispatch` 触发 + 人工审阅后提交，不在 PR 里顺手改。

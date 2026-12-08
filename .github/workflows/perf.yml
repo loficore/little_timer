@@ -1,8 +1,9 @@
 name: webview-perf
 
 # WebView 内存/CPU 固定场景（smoke）。
-# 首版 advisory：continue-on-error: true，超限只标红不拦合并；
-# 连续两周数据稳定后删掉它转 blocking。口径与预算见 perf/README.md。
+# 首版 advisory：本 job 不是 main 的必需检查，预算步骤用 --advisory 只 WARN，
+# 所以超限不拦合并；但基础设施失败（装包/构建/测量脚本）会让 job 变红，不会被
+# continue-on-error 吞掉。连续两周数据稳定后再把它加进必需检查。
 
 on:
   pull_request:
@@ -37,7 +38,6 @@ jobs:
   perf-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true # 首版 advisory；两周稳定后删除转 blocking
 
     steps:
       - uses: actions/checkout@v4

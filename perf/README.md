@@ -76,4 +76,6 @@ python3 scripts/check-memory-budget.py METRICS BASELINE [--max-regression 0.15] 
    至少包含 `scenario`、`environment`、`summary`）。
 
 更新基线同样走 `workflow_dispatch` 触发 + 人工审阅后提交，不在 PR 里顺手改。
-门禁先 advisory；连续两周数据稳定后，再删掉 workflow 里的 `continue-on-error` 转 blocking。
+门禁先 advisory：`webview-perf` 不是 `main` 的必需检查，预算步骤带 `--advisory`
+只 WARN，所以超限不拦合并；而装包/构建/测量脚本这类基础设施失败会让 job 变红，
+不会被 `continue-on-error` 吞成绿色。连续两周数据稳定后，再把它加进必需检查。

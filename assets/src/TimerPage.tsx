@@ -26,10 +26,13 @@ type TimeDisplayStyle = "classic" | "seven_segment";
 
 interface TimerPageProps {
     onHabitsClick?: () => void;
+    /** 计时页是否可见；false 时暂停每秒刷新，恢复后按 wall clock 追赶。 */
+    active?: boolean;
 }
 
 export const TimerPage: FunctionalComponent<TimerPageProps> = ({
     onHabitsClick,
+    active = true,
 }) => {
     const [habitSets, setHabitSets] = useState<HabitSet[]>([]);
     const [habits, setHabits] = useState<Habit[]>([]);
@@ -73,7 +76,7 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
         reset,
         skipToNext,
         finish,
-    } = useTimer();
+    } = useTimer({ active });
 
     const { isConnected: sseConnected, lastState } = useSSE();
     const { displayValue: transitionDisplayValue, isTransitioning, startTransition } = useFinishTransition(lastState);

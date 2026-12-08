@@ -148,10 +148,9 @@ describe("useTimer Hook", () => {
         await result.current.start();
       });
 
-      for (let i = 0; i < 3000; i += 16) {
-        act(() => vi.advanceTimersByTime(16));
-        // jsdom 中 RAF 每个事件循环 tick 触发一次
-      }
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
 
       await act(async () => {});
 
@@ -165,17 +164,17 @@ describe("useTimer Hook", () => {
         await result.current.start();
       });
 
-      for (let i = 0; i < 2000; i += 16) {
-        act(() => vi.advanceTimersByTime(16));
-      }
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
 
       await act(async () => {
         await result.current.pause();
       });
 
-      for (let i = 0; i < 3000; i += 16) {
-        act(() => vi.advanceTimersByTime(16));
-      }
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
 
       expect(result.current.elapsedSeconds).toBe(2);
     });
@@ -193,13 +192,75 @@ describe("useTimer Hook", () => {
         await result.current.start();
       });
 
-      for (let i = 0; i < 3000; i += 16) {
-        act(() => vi.advanceTimersByTime(16));
-      }
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
 
       await act(async () => {});
 
       expect(result.current.remainingSeconds).toBe(7);
+    });
+  });
+
+  describe("1 Hz 更新", () => {
+    it("每秒只更新一次，并按 wall clock 追赶", async () => {
+      const { result } = renderHook(() => useTimer());
+      await act(async () => { await result.current.start(); });
+
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(result.current.elapsedSeconds).toBe(1);
+
+      act(() => { vi.advanceTimersByTime(3000); });
+      expect(result.current.elapsedSeconds).toBe(4);
+    });
+
+    it("active=false 时不更新，恢复后按 wall clock 追赶", async () => {
+      const { result, rerender } = renderHook(
+        ({ active }: { active: boolean }) => useTimer({ active }),
+        { initialProps: { active: false } },
+      );
+
+      await act(async () => { await result.current.start(); });
+      act(() => { vi.advanceTimersByTime(3000); });
+      expect(result.current.elapsedSeconds).toBe(0);
+
+      rerender({ active: true });
+      expect(result.current.elapsedSeconds).toBe(3); // 激活时立即追一次
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(result.current.elapsedSeconds).toBe(4);
+    });
+
+    it("1 Hz 下 countdown 最后一轮 work 结束即 finish，不补 trailing rest", async () => {
+      const { result } = renderHook(() => useTimer());
+      act(() => {
+        result.current.setTimerConfig({ mode: "countdown", workDuration: 2, restDuration: 2, loopCount: 1 });
+      });
+      await act(async () => { await result.current.start(); });
+
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(result.current.isFinished).toBe(true);
+      expect(result.current.isRunning).toBe(false);
+      expect(result.current.isResting).toBe(false);
+    });
+
+    it("1 Hz 下 countdown 多轮仍按 work → rest → work → finish 转换", async () => {
+      const { result } = renderHook(() => useTimer());
+      act(() => {
+        result.current.setTimerConfig({ mode: "countdown", workDuration: 2, restDuration: 2, loopCount: 2 });
+      });
+      await act(async () => { await result.current.start(); });
+
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(result.current.isResting).toBe(true);
+      expect(result.current.remainingSeconds).toBe(2);
+
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(result.current.isResting).toBe(false);
+      expect(result.current.currentRound).toBe(2);
+
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(result.current.isFinished).toBe(true);
+      expect(result.current.isRunning).toBe(false);
     });
   });
 

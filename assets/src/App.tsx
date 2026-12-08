@@ -250,6 +250,7 @@ export const App = () => {
           <ErrorBoundary onError={handlePageError}>
             <div className={page === "timer" ? "flex-1" : "hidden"}>
               <TimerPage
+                active={page === "timer"}
                 onHabitsClick={() => navigateTo("habits")}
               />
             </div>

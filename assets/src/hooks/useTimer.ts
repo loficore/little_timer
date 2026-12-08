@@ -84,16 +84,34 @@ export interface UseTimerReturn {
 }
 
 /**
+ * useTimer 的可选参数。
+ */
+export interface UseTimerOptions {
+  /**
+   * 计时页是否处于激活状态。false 时停止每秒更新，恢复时立即按
+   * wall clock 追赶一次。默认 true。
+   */
+  active?: boolean;
+}
+
+/**
  * 管理计时器配置、运行状态和计时控制操作。
  *
+ * @param options 可选参数，见 {@link UseTimerOptions}。
  * @returns 计时器状态、格式化显示时间及控制方法。
  */
-export const useTimer = (): UseTimerReturn => {
+export const useTimer = (options: UseTimerOptions = {}): UseTimerReturn => {
+  const { active = true } = options;
   const apiClientRef = useRef(getAPIClient());
-  const rafRef = useRef<number | null>(null);
+  const intervalRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
   const totalElapsedRef = useRef<number>(0);
   const sessionRecordedRef = useRef(false);
+  const wasTickingRef = useRef(false);
+
+  const [isVisible, setIsVisible] = useState(() =>
+    typeof document === "undefined" ? true : document.visibilityState !== "hidden",
+  );
 
   const [timerConfig, setTimerConfigState] = useState<TimerConfig>({
     mode: "stopwatch",
@@ -161,9 +179,9 @@ export const useTimer = (): UseTimerReturn => {
   }, []);
 
   const resume = useCallback(async (habitId?: number) => {
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+    if (intervalRef.current !== null) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
     }
     startTimeRef.current = Date.now() - totalElapsedRef.current * 1000;
     setTimerState((prev) => ({ ...prev, isPaused: false }));
@@ -250,10 +268,23 @@ export const useTimer = (): UseTimerReturn => {
   }, [timerConfig, timerState.isRunning, timerState.isResting, timerState.currentRound]);
 
   useEffect(() => {
-    if (!timerState.isRunning || timerState.isPaused || timerState.isFinished) {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
+    if (typeof document === "undefined") return;
+    const handleVisibilityChange = () => {
+      setIsVisible(document.visibilityState !== "hidden");
+    };
+    handleVisibilityChange();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!active || !isVisible || !timerState.isRunning || timerState.isPaused || timerState.isFinished) {
+      wasTickingRef.current = false;
+      if (intervalRef.current !== null) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
       }
       return;
     }
@@ -307,21 +338,23 @@ export const useTimer = (): UseTimerReturn => {
         }
       }
 
-      if (!cancelled) {
-        rafRef.current = requestAnimationFrame(tick);
-      }
     };
 
-    rafRef.current = requestAnimationFrame(tick);
+    // 从不可见/未激活/暂停恢复时立即按 wall clock 追一次，之后按 1 Hz 推进。
+    if (!wasTickingRef.current) {
+      wasTickingRef.current = true;
+      tick();
+    }
+    intervalRef.current = window.setInterval(tick, 1000);
 
     return () => {
       cancelled = true;
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
+      if (intervalRef.current !== null) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
       }
     };
-  }, [timerState.isRunning, timerState.isPaused, timerState.isFinished, timerConfig, timerState.isResting, timerState.currentRound]);
+  }, [active, isVisible, timerState.isRunning, timerState.isPaused, timerState.isFinished, timerConfig, timerState.isResting, timerState.currentRound]);
 
   return {
     timerConfig,

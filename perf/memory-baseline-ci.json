@@ -8,7 +8,7 @@
     "webkit": "2.52.6"
   },
   "summary": {
-    "idle_pss_mb": 505.6,
-    "timer_pss_mb": 571.6
+    "idle_pss_mb": 278.2,
+    "timer_pss_mb": 308.5
   }
 }

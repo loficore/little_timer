@@ -57,10 +57,10 @@ perf-out/memory-<时间戳>/
 不产出假回归。
 
 - 参考机（真实桌面 + GPU + Mutter）：跑 soak，绝对值与 10 分钟斜率只在这里下结论。
-- CI（ubuntu-latest + Xvfb + 软件渲染）：跑 smoke，只做相对趋势；绝对上限只防
-  「明显爆炸」。Xvfb 下 `timer_cpu_pct` 常见 **80–100%**（一个核），这是软件合成
-  重算 `backdrop-filter` 的成本，不代表 GPU 桌面上的真实开销，禁止拿它和参考机数字
-  横向比较。
+- CI（ubuntu-latest + Xvfb + 软件渲染）：跑 smoke，只做相对趋势。Xvfb 路径默认
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1`（见上）；如果这个开关丢失，WebKit 会退回坏的
+  dmabuf/EGL 路径，`timer_cpu_pct` 会从个位数跳到 80% 以上、PSS 多出约 200 MB——
+  这属于环境回退，先查环境再谈回归。
 
 ## 预算检查与 CI 门禁
 

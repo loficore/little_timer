@@ -185,7 +185,15 @@ boot_app() {
     done
     curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null || return 1
 
-    APP_PID=$(pgrep -f "server-webview serve --webview --port $PORT" | head -1 || true)
+    # 只认可执行文件本身：pgrep -f 也会匹配到 headless 包装脚本（它的命令行里
+    # 带着被启动的 server-webview 参数），上一次运行残留的包装脚本还会拿到更小的
+    # pid。取最后一个匹配（即本次启动的进程），避免把采样挂到已死的旧进程上。
+    APP_PID=""
+    for pid in $(pgrep -f "server-webview serve --webview --port $PORT" 2>/dev/null || true); do
+        if [[ "$(basename "$(readlink "/proc/$pid/exe" 2>/dev/null || true)")" == "server-webview" ]]; then
+            APP_PID=$pid
+        fi
+    done
     [[ -n "$APP_PID" ]] || return 1
 
     # GTK 会先建几个 1x1 / 200x200 的辅助窗口，同名搜索会先命中它们；

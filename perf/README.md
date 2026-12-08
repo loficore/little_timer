@@ -25,6 +25,10 @@ WebKit 版本一致的开发 sysroot 上再构建；不要在仓库里写死任�
 
 测量前确认 `127.0.0.1:8080` 空闲（embed webview 的 URL 固定 8080）。
 
+Xvfb 路径下 `webview-headless.sh` 会默认导出 `WEBKIT_DISABLE_DMABUF_RENDERER=1`：
+软件 X 没有可用的 dmabuf/EGL 路径，WebKitGTK 启动时会在 `webview_navigate` 里偶发
+SIGABRT（CI 上稳定复现过）。`measure-webview-memory.sh` 对启动失败最多重试 3 次。
+
 产物结构：
 
 ```
@@ -53,10 +57,10 @@ perf-out/memory-<时间戳>/
 不产出假回归。
 
 - 参考机（真实桌面 + GPU + Mutter）：跑 soak，绝对值与 10 分钟斜率只在这里下结论。
-- CI（ubuntu-latest + Xvfb + 软件渲染）：跑 smoke，只做相对趋势；绝对上限只防
-  「明显爆炸」。Xvfb 下 `timer_cpu_pct` 常见 **80–100%**（一个核），这是软件合成
-  重算 `backdrop-filter` 的成本，不代表 GPU 桌面上的真实开销，禁止拿它和参考机数字
-  横向比较。
+- CI（ubuntu-latest + Xvfb + 软件渲染）：跑 smoke，只做相对趋势。Xvfb 路径默认
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1`（见上）；如果这个开关丢失，WebKit 会退回坏的
+  dmabuf/EGL 路径，`timer_cpu_pct` 会从个位数跳到 80% 以上、PSS 多出约 200 MB——
+  这属于环境回退，先查环境再谈回归。
 
 ## 预算检查与 CI 门禁
 
@@ -69,12 +73,16 @@ python3 scripts/check-memory-budget.py METRICS BASELINE [--max-regression 0.15] 
 - `--advisory`：超限也只 WARN、退出 0。CI 首版就是 advisory。
 
 `perf/memory-budget-ci.json` 是 CI 环境的阈值与期望环境标签。
-`perf/memory-baseline-ci.json` 是 CI 基线，**由维护者从一次 CI 产物人工确认后提交**，
-当前尚未 bootstrap：
+`perf/memory-baseline-ci.json` 是 CI 基线，**由维护者从一次 CI 产物人工确认后提交**。
+当前基线取自 2026-12-08 首次 `main` 运行（commit `0af7d6d`），只记录 PSS 两项：
+Xvfb 下 `timer_cpu_pct` 在 82–96% 之间波动，相对门禁会被噪声淹没，CPU 由 `ceilings`
+兜底，不做相对比较。
 
-1. PR 上跑一次 `webview-perf` workflow，取 `perf-out/ci` artifact 里的 `metrics.json`；
-2. 人工审阅 summary 与 environment，确认没有明显异常；
-3. 把它作为 `perf/memory-baseline-ci.json` 提交（内容是 metrics.json 的子集即可，
+Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时）：
+
+1. 跑一次 `webview-perf` workflow，取 `perf-out/ci` artifact 里的 `metrics.json`；
+2. 人工审阅 summary 与 environment，确认没有明显异常（建议连着看 3 次）；
+3. 把它作为 `perf/memory-baseline-ci.json` 提交（metrics.json 的子集即可，
    至少包含 `scenario`、`environment`、`summary`）。
 
 更新基线同样走 `workflow_dispatch` 触发 + 人工审阅后提交，不在 PR 里顺手改。

@@ -165,8 +165,9 @@
     /* 装饰层必须位于内容之下：z-index:0 会把半透明蒙层画在所有内容上方，
        整体 UI（含白字按钮）被均匀提亮冲淡。 */
     z-index: -1;
-    backdrop-filter: blur(18px) saturate(120%);
-    -webkit-backdrop-filter: blur(18px) saturate(120%);
+    /* 性能：全屏 fixed 层上的 backdrop-filter 会在任何内容重绘时重算整屏模糊
+       （计时页每秒更新时 WebKitWebProcess 直接吃满一个核）。这层的背景是下方
+       平滑渐变，去掉模糊视觉几乎无差，见 docs/visual-design-spec.md。 */
     background:
       radial-gradient(circle at 20% 18%, rgba(255, 255, 255, 0.16) 0 2px, transparent 2px 100%),
       radial-gradient(circle at 78% 28%, rgba(255, 255, 255, 0.12) 0 1.5px, transparent 1.5px 100%),
@@ -178,8 +179,6 @@
   }
 
   html.light-mode body::before {
-    backdrop-filter: blur(18px) saturate(100%);
-    -webkit-backdrop-filter: blur(18px) saturate(100%);
     background:
       radial-gradient(42% 34% at 18% 22%, rgba(122, 90, 62, 0.05) 0%, rgba(122, 90, 62, 0.01) 70%),
       radial-gradient(32% 28% at 80% 76%, rgba(105, 80, 56, 0.04) 0%, rgba(105, 80, 56, 0.01) 72%);
@@ -203,8 +202,6 @@
 
   html.webview-stats-lite body::before {
     animation: none;
-    backdrop-filter: blur(8px) saturate(108%);
-    -webkit-backdrop-filter: blur(8px) saturate(108%);
     opacity: 0.58;
   }
 

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "environment": {
+    "runner": "github-ubuntu-24.04",
+    "display": "xvfb",
+    "build": "webview,embed_ui"
+  },
+  "max_regression_pct": 15,
+  "ceilings": {
+    "timer_cpu_pct": 100,
+    "soak_slope_mb_per_min": 1.0
+  }
+}

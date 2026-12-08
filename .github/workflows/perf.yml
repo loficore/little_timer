@@ -1,0 +1,111 @@
+name: webview-perf
+
+# WebView 内存/CPU 固定场景（smoke）。
+# 首版 advisory：本 job 不是 main 的必需检查，预算步骤用 --advisory 只 WARN，
+# 所以超限不拦合并；但基础设施失败（装包/构建/测量脚本）会让 job 变红，不会被
+# continue-on-error 吞掉。连续两周数据稳定后再把它加进必需检查。
+
+on:
+  pull_request:
+    paths:
+      - "assets/src/**"
+      - "neo-src/**"
+      - "scripts/measure-webview-memory.sh"
+      - "scripts/memory_report.py"
+      - "scripts/check-memory-budget.py"
+      - "scripts/webview-headless.sh"
+      - "justfile"
+      - "perf/**"
+      - ".github/workflows/perf.yml"
+  push:
+    branches: [main]
+    paths:
+      - "assets/src/**"
+      - "neo-src/**"
+      - "scripts/measure-webview-memory.sh"
+      - "scripts/memory_report.py"
+      - "scripts/check-memory-budget.py"
+      - "scripts/webview-headless.sh"
+      - "justfile"
+      - "perf/**"
+      - ".github/workflows/perf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  perf-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: latest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: assets/pnpm-lock.yaml
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: neo-src/go.sum
+
+      - uses: extractions/setup-just@v2
+
+      - name: Install GTK3 / WebKitGTK / headless X deps
+        run: |
+          sudo apt-get update
+          # gtk3 + webkit2gtk-4.1 用于 -tags "webview,webkit41" 的 embed 构建；
+          # gtk4 + webkitgtk-6.0 是 wails3 generate bindings 的编译依赖（与 ci.yml 同栈）。
+          sudo apt-get install -y \
+            libgtk-3-dev libgtk-4-dev \
+            libwebkit2gtk-4.1-dev libwebkitgtk-6.0-dev \
+            pkg-config gcc libsqlite3-dev \
+            mutter xwayland xvfb xdotool ffmpeg \
+            gnome-keyring dbus-x11 python3
+
+      - name: Install frontend deps
+        working-directory: assets
+        run: pnpm install
+
+      - name: Generate Wails bindings
+        run: bash scripts/generate-bindings.sh
+
+      - name: Build webview binary
+        env:
+          WEBVIEW_TAGS: webview,webkit41
+        run: just webview-build
+
+      - name: Run smoke scenario (Xvfb)
+        env:
+          PERF_RUNNER: github-ubuntu-24.04
+        run: scripts/measure-webview-memory.sh --scenario smoke --display xvfb --out perf-out/ci
+
+      - name: Upload metrics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webview-perf-smoke
+          path: perf-out/ci
+          if-no-files-found: warn
+
+      - name: Check budget against baseline
+        if: hashFiles('perf/memory-baseline-ci.json') != ''
+        run: |
+          python3 scripts/check-memory-budget.py \
+            perf-out/ci/metrics.json perf/memory-baseline-ci.json --advisory
+
+      - name: Baseline missing
+        if: hashFiles('perf/memory-baseline-ci.json') == ''
+        run: |
+          echo "还没有 perf/memory-baseline-ci.json；从本 job 的 artifact 人工确认后提交，"
+          echo "bootstrap 流程见 perf/README.md。"

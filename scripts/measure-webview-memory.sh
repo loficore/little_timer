@@ -1,0 +1,397 @@
+#!/usr/bin/env bash
+# 在无头 Mutter / Xvfb 里跑固定的 webview 场景，采集 PSS/USS/RSS/CPU/线程。
+#
+# 用法:
+#   scripts/measure-webview-memory.sh [--binary PATH] [--out DIR] \
+#       [--scenario smoke|soak] [--display auto|mutter|xvfb]
+#
+# 产物（默认 perf-out/memory-<时间戳>/）:
+#   samples.csv  metrics.json  screenshots/  app.log  display.env
+#
+# 前提: 已用 `just webview-build`（-tags "webview,embed_ui"）构建出 release/embed
+# 二进制；本机 8080 空闲（embedded URL 固定 8080）。数字只在同一 environment
+# （display/build/webkit/runner）之间比较。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BINARY="$ROOT/neo-src/bin/server-webview"
+OUT=""
+SCENARIO=smoke
+DISPLAY_KIND=auto
+PORT=8080
+
+usage() {
+    cat <<'EOF'
+用法: measure-webview-memory.sh [选项]
+
+  --binary PATH             默认 neo-src/bin/server-webview
+  --out DIR                 默认 perf-out/memory-<时间戳>
+  --scenario smoke|soak     默认 smoke（soak 用于发布前 10 分钟斜率）
+  --display auto|mutter|xvfb
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --binary) BINARY="${2:?}"; shift 2 ;;
+        --out) OUT="${2:?}"; shift 2 ;;
+        --scenario) SCENARIO="${2:?}"; shift 2 ;;
+        --display) DISPLAY_KIND="${2:?}"; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+
+case "$SCENARIO" in
+    smoke|soak) ;;
+    *) echo "--scenario 只接受 smoke|soak" >&2; exit 2 ;;
+esac
+case "$DISPLAY_KIND" in
+    auto|mutter|xvfb) ;;
+    *) echo "--display 只接受 auto|mutter|xvfb" >&2; exit 2 ;;
+esac
+
+for bin in curl python3 xdotool ffmpeg; do
+    command -v "$bin" >/dev/null 2>&1 || { echo "缺少 $bin" >&2; exit 1; }
+done
+[[ -x "$BINARY" ]] || { echo "找不到可执行文件: $BINARY（先跑 just webview-build）" >&2; exit 1; }
+if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+    exec 3>&- 3<&-
+    echo "127.0.0.1:$PORT 已被占用；embed webview 的 URL 固定 8080，先腾出来" >&2
+    exit 1
+fi
+
+if [[ -z "$OUT" ]]; then
+    OUT="$ROOT/perf-out/memory-$(date +%Y%m%d-%H%M%S)"
+fi
+mkdir -p "$OUT/screenshots"
+OUT="$(cd "$OUT" && pwd)"
+STATE="$OUT/state"
+mkdir -p "$STATE/db" "$STATE/data" "$STATE/config"
+SAMPLES="$OUT/samples.csv"
+echo "ts,phase,process,pid,pss_kb,uss_kb,rss_kb,cpu_ticks,threads" > "$SAMPLES"
+
+APP_LOG="$OUT/app.log"
+HEADLESS_PID=""
+APP_PID=""
+WIN_ID=""
+
+cleanup() {
+    set +e
+    if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
+        kill "$APP_PID" 2>/dev/null
+    fi
+    pkill -f "db-path $STATE/db/little-timer.db" 2>/dev/null
+    if [[ -n "$HEADLESS_PID" ]] && kill -0 "$HEADLESS_PID" 2>/dev/null; then
+        kill "$HEADLESS_PID" 2>/dev/null
+        wait "$HEADLESS_PID" 2>/dev/null
+    fi
+}
+trap cleanup EXIT INT TERM
+
+stop_app() {
+    set +e
+    if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
+        kill "$APP_PID" 2>/dev/null
+    fi
+    pkill -f "db-path $STATE/db/little-timer.db" 2>/dev/null
+    if [[ -n "$HEADLESS_PID" ]] && kill -0 "$HEADLESS_PID" 2>/dev/null; then
+        kill "$HEADLESS_PID" 2>/dev/null
+        wait "$HEADLESS_PID" 2>/dev/null
+    fi
+    HEADLESS_PID=""
+    APP_PID=""
+    set -e
+}
+
+# 启动一次；成功返回 0，失败返回 1（WebKitGTK 在无头 X 下偶发 SIGABRT，
+# 见计划 Task 3 的已知问题；调用方负责重试）。
+boot_app() {
+    echo "== 启动无头 webview（$DISPLAY_KIND，state=$STATE）"
+    rm -f "$STATE/display.env"
+    LT_HEADLESS_STATE_DIR="$STATE" \
+        "$ROOT/scripts/webview-headless.sh" --display "$DISPLAY_KIND" --state-dir "$STATE" -- \
+        "$BINARY" serve --webview --port "$PORT" --db-path "$STATE/db/little-timer.db" \
+        >"$APP_LOG" 2>&1 &
+    HEADLESS_PID=$!
+
+    for _ in $(seq 1 200); do
+        [[ -f "$STATE/display.env" ]] && break
+        kill -0 "$HEADLESS_PID" 2>/dev/null || return 1
+        sleep 0.1
+    done
+    [[ -f "$STATE/display.env" ]] || return 1
+    # shellcheck disable=SC1090
+    source "$STATE/display.env"
+    cp "$STATE/display.env" "$OUT/display.env"
+    KIND="${LT_HEADLESS_DISPLAY_KIND:-unknown}"
+
+    for _ in $(seq 1 300); do
+        curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1 && break
+        sleep 0.2
+    done
+    curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null || return 1
+
+    APP_PID=$(pgrep -f "server-webview serve --webview --port $PORT" | head -1 || true)
+    [[ -n "$APP_PID" ]] || return 1
+
+    # GTK 会先建几个 1x1 / 200x200 的辅助窗口，同名搜索会先命中它们；
+    # 取面积最大的那个才是真正的主窗口（800x600）。
+    WIN_ID=""
+    for _ in $(seq 1 100); do
+        WIN_ID=""
+        best_area=0
+        for id in $(xdotool search --name "Little" 2>/dev/null || true); do
+            WIDTH=0; HEIGHT=0; X=0; Y=0
+            eval "$(xdotool getwindowgeometry --shell "$id" 2>/dev/null || true)"
+            area=$(( WIDTH * HEIGHT ))
+            if (( area > best_area )); then
+                best_area=$area
+                WIN_ID=$id
+                WIN_X="${X:-0}"; WIN_Y="${Y:-0}"; WIN_W="${WIDTH:-800}"; WIN_H="${HEIGHT:-600}"
+            fi
+        done
+        if [[ -n "$WIN_ID" ]] && (( best_area >= 400 * 300 )); then
+            break
+        fi
+        sleep 0.2
+    done
+    [[ -n "$WIN_ID" ]] || return 1
+    echo "窗口 $WIN_W x $WIN_H @ $WIN_X,$WIN_Y"
+    return 0
+}
+
+boot_attempts="${LT_BOOT_ATTEMPTS:-3}"
+for attempt in $(seq 1 "$boot_attempts"); do
+    if boot_app; then
+        break
+    fi
+    echo "启动失败（第 $attempt/$boot_attempts 次），日志尾部:" >&2
+    tail -20 "$APP_LOG" >&2 || true
+    stop_app
+    rm -rf "$STATE/db" "$STATE/runtime" 2>/dev/null || true
+    sleep 2
+    if [[ "$attempt" -eq "$boot_attempts" ]]; then
+        echo "webview 连续 $boot_attempts 次启动失败" >&2
+        exit 1
+    fi
+done
+
+# 800x600 布局坐标 → 实际窗口坐标
+click() {
+    local rx=$1 ry=$2
+    xdotool mousemove $((WIN_X + rx * WIN_W / 800)) $((WIN_Y + ry * WIN_H / 600)) click 1
+    sleep 0.6
+}
+
+shot() {
+    local name=$1
+    ffmpeg -loglevel error -f x11grab -video_size "${WIN_W}x${WIN_H}" \
+        -i "$DISPLAY+$WIN_X,$WIN_Y" -frames:v 1 -y "$OUT/screenshots/$name.png" 2>/dev/null || true
+}
+
+api_get() { curl -sf "http://127.0.0.1:$PORT$1"; }
+
+post_json() {
+    curl -sf -X POST "http://127.0.0.1:$PORT$1" -H 'Content-Type: application/json' -d "$2"
+}
+
+# ---- seed：一个习惯集 + 一个习惯（mutation 必须带 version，乐观锁门禁）----
+post_json /api/habit-sets '{"name":"Bench","color":"#6366f1","version":0}' >/dev/null
+SET_ID=$(api_get /api/habit-sets | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+post_json /api/habits "{\"set_id\":$SET_ID,\"name\":\"Read\",\"goal_seconds\":1500,\"color\":\"#6366f1\",\"version\":0}" >/dev/null
+
+# ---- 采样 ----
+proc_field() { # pid file key
+    awk -v k="$2" '$1 == k":" {print $2; exit}' "/proc/$1/$3" 2>/dev/null || true
+}
+
+read_proc() { # pid → "pss_kb uss_kb rss_kb cpu_ticks threads"
+    local pid=$1
+    local smaps="/proc/$pid/smaps_rollup"
+    local status="/proc/$pid/status"
+    [[ -r "$smaps" && -r "$status" ]] || return 1
+    local pss uss rss cpu threads
+    pss=$(awk '/^Pss:/ {print $2; exit}' "$smaps")
+    uss=$(awk '/^Private_Clean:/ {c=$2} /^Private_Dirty:/ {d=$2} /^Private_Hugetlb:/ {h=$2} END {print c+d+h}' "$smaps")
+    rss=$(awk '/^VmRSS:/ {print $2; exit}' "$status")
+    threads=$(awk '/^Threads:/ {print $2; exit}' "$status")
+    local rest utime stime fields
+    rest=$(sed 's/^.*) //' "/proc/$pid/stat" 2>/dev/null) || return 1
+    read -r -a fields <<< "$rest"
+    utime=${fields[11]:-0}
+    stime=${fields[12]:-0}
+    cpu=$((utime + stime))
+    echo "${pss:-0} ${uss:-0} ${rss:-0} $cpu ${threads:-0}"
+}
+
+proc_name() { # pid → 可执行文件名（comm 只有 15 字符，会截断 WebKitWebProcess）
+    local pid=$1 exe
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
+    if [[ -n "$exe" ]]; then
+        basename "$exe"
+    else
+        cat "/proc/$pid/comm" 2>/dev/null || true
+    fi
+}
+
+process_tree() { # root pid → 所有后代 pid
+    local root=$1
+    python3 - "$root" <<'PY'
+import os, sys
+root = int(sys.argv[1])
+children = {}
+for name in os.listdir('/proc'):
+    if not name.isdigit():
+        continue
+    try:
+        with open(f'/proc/{name}/stat') as f:
+            stat = f.read()
+    except OSError:
+        continue
+    rest = stat.rsplit(') ', 1)
+    if len(rest) != 2:
+        continue
+    fields = rest[1].split()
+    if len(fields) < 2:
+        continue
+    children.setdefault(int(fields[1]), []).append(int(name))
+out, stack = [], [root]
+while stack:
+    pid = stack.pop()
+    out.append(pid)
+    stack.extend(children.get(pid, []))
+print(' '.join(str(p) for p in out))
+PY
+}
+
+sample_once() { # phase
+    local phase=$1 ts
+    ts=$(date +%s)
+    local pids pid name
+    pids=$(process_tree "$APP_PID")
+    for pid in $pids; do
+        name=$(proc_name "$pid")
+        case "$name" in
+            server-webview|WebKitWebProcess|WebKitNetworkProcess|WebKitGPUProcess) ;;
+            *) continue ;;
+        esac
+        local metrics
+        metrics=$(read_proc "$pid") || continue
+        echo "$ts,$phase,$name,$pid,${metrics// /,}" >> "$SAMPLES"
+    done
+    # 合成器单独记录，不参与应用合计
+    for pid in $(pgrep -x mutter 2>/dev/null; pgrep -x Xvfb 2>/dev/null); do
+        name=$(proc_name "$pid")
+        local metrics
+        metrics=$(read_proc "$pid") || continue
+        echo "$ts,$phase,$name,$pid,${metrics// /,}" >> "$SAMPLES"
+    done
+}
+
+wait_timer_running() {
+    for _ in $(seq 1 40); do
+        if api_get /api/timer/state | grep -q '"is_running":true'; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
+run_phase() { # name seconds
+    local name=$1 seconds=$2
+    local interval=2
+    [[ "$SCENARIO" == soak ]] && interval=5
+    echo "== 阶段 $name（${seconds}s，采样间隔 ${interval}s）"
+    local end=$(( $(date +%s) + seconds ))
+    while [[ $(date +%s) -lt $end ]]; do
+        sample_once "$name"
+        sleep "$interval"
+    done
+    sample_once "$name"
+    shot "$name"
+}
+
+if [[ "$SCENARIO" == soak ]]; then
+    COLD=15; IDLE=60; TIMER=600; NAV=30; PAUSED=60
+else
+    COLD=10; IDLE=20; TIMER=30; NAV=10; PAUSED=10
+fi
+
+run_phase cold_idle "$COLD"
+run_phase idle "$IDLE"
+
+# ---- timer：选择习惯 → 开始 → 断言后端真的在跑 ----
+click 309 168          # 打开习惯选择
+click 400 355          # 选第一个习惯
+click 337 499          # 开始
+if ! wait_timer_running; then
+    shot timer-start-failed
+    echo "计时器没有启动（后端 is_running != true）；截图在 $OUT/screenshots" >&2
+    exit 1
+fi
+run_phase timer "$TIMER"
+
+# ---- nav：习惯 → AI → 计划 → 统计 → 设置 → 专注 ----
+click 306 570
+click 506 570
+click 703 570
+click 700 25
+click 765 25
+click 106 570
+run_phase nav "$NAV"
+
+# ---- paused：暂停后 CPU/动画应停下 ----
+click 269 499
+run_phase paused "$PAUSED"
+
+cleanup
+trap - EXIT INT TERM
+
+# ---- 汇总 ----
+detect_webkit_version() {
+    if [[ -n "${WEBKIT_VERSION:-}" ]]; then
+        printf '%s' "$WEBKIT_VERSION"
+        return
+    fi
+    local v
+    v=$(pkg-config --modversion webkit2gtk-4.1 2>/dev/null \
+        || pkg-config --modversion webkit2gtk-4.0 2>/dev/null || true)
+    if [[ -z "$v" ]]; then
+        v=$(rpm -qa --qf '%{VERSION}\n' 'webkit2gtk*' 2>/dev/null | head -1)
+    fi
+    if [[ -z "$v" ]]; then
+        v=$(dpkg-query -W -f='${Version}\n' 'libwebkit2gtk-4.*' 2>/dev/null | head -1)
+    fi
+    printf '%s' "${v:-unknown}"
+}
+WEBKIT_VERSION=$(detect_webkit_version)
+COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
+python3 "$ROOT/scripts/memory_report.py" \
+    --samples "$SAMPLES" \
+    --out "$OUT/metrics.json" \
+    --scenario "$SCENARIO" \
+    --environment "display=$KIND" \
+    --environment "build=webview,embed_ui" \
+    --environment "webkit=$WEBKIT_VERSION" \
+    --environment "screen=${SCREEN:-unknown}" \
+    --environment "window=${WIN_W}x${WIN_H}" \
+    --environment "runner=${PERF_RUNNER:-local}" \
+    --environment "commit=$COMMIT"
+
+python3 - "$OUT/metrics.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+env = m["environment"]
+print(f"scenario={m['scenario']} display={env.get('display')} build={env.get('build')} webkit={env.get('webkit')}")
+print(f"{'phase':<10}{'samples':>8}{'dur_s':>8}{'pss_mb':>10}{'uss_mb':>10}{'rss_mb':>10}{'cpu_%':>8}")
+for p in m["phases"]:
+    s = p["summary"]
+    print(f"{p['name']:<10}{p['samples']:>8}{p['duration_s']:>8}{s['pss_mb']:>10}{s['uss_mb']:>10}{s['rss_mb']:>10}{s['cpu_pct']:>8}")
+s = m["summary"]
+slope = s["soak_slope_mb_per_min"]
+slope_text = "n/a" if slope is None else f"{slope}MB/min"
+print(f"summary: idle_pss={s['idle_pss_mb']}MB idle_cpu={s['idle_cpu_pct']}% timer_pss={s['timer_pss_mb']}MB timer_cpu={s['timer_cpu_pct']}% slope={slope_text}")
+PY
+echo "产物: $OUT"

@@ -26,10 +26,13 @@ type TimeDisplayStyle = "classic" | "seven_segment";
 
 interface TimerPageProps {
     onHabitsClick?: () => void;
+    /** 计时页是否可见；false 时暂停每秒刷新，恢复后按 wall clock 追赶。 */
+    active?: boolean;
 }
 
 export const TimerPage: FunctionalComponent<TimerPageProps> = ({
     onHabitsClick,
+    active = true,
 }) => {
     const [habitSets, setHabitSets] = useState<HabitSet[]>([]);
     const [habits, setHabits] = useState<Habit[]>([]);
@@ -73,7 +76,7 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
         reset,
         skipToNext,
         finish,
-    } = useTimer();
+    } = useTimer({ active });
 
     const { isConnected: sseConnected, lastState } = useSSE();
     const { displayValue: transitionDisplayValue, isTransitioning, startTransition } = useFinishTransition(lastState);
@@ -133,18 +136,6 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
     useEffect(() => {
         audioEngine.setPreferences(audioPreferences);
     }, [audioPreferences]);
-
-    useEffect(() => {
-        const html = document.documentElement;
-        if (isRunning && !isPaused) {
-            html.classList.add("breathing-blur");
-        } else {
-            html.classList.remove("breathing-blur");
-        }
-        return () => {
-            html.classList.remove("breathing-blur");
-        };
-    }, [isRunning, isPaused]);
 
     useEffect(() => {
         if (selectedHabitId) {
@@ -438,7 +429,7 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
 
                 <div className="flex flex-1 flex-col items-center justify-center">
                 <div ref={timerDisplayRef} data-testid="timer-display" className="my-clock-glass mb-3 sm:mb-4">
-                                    <div className={`text-[clamp(2.8rem,14vw,8rem)] leading-none font-mono font-semibold time-transition flex items-center justify-center ${timeDisplayStyle === "seven_segment" ? "time-style-seven-segment" : "time-style-classic"} ${timeStateClass} ${isRunning && timeDisplayStyle === "seven_segment" ? "time-running-segment" : ""}`}>
+                                    <div className={`text-[clamp(2.8rem,14vw,8rem)] leading-none font-mono font-semibold time-transition flex items-center justify-center ${timeDisplayStyle === "seven_segment" ? "time-style-seven-segment" : "time-style-classic"} ${timeStateClass}`}>
                        {timeDisplayStyle === "seven_segment" ? (
                             <SevenSegmentDisplay value={timeDisplay} />
                         ) : (

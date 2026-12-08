@@ -1,0 +1,83 @@
+# WebView 性能/内存测量
+
+这里的文件是**口径与阈值**，不是测量结果。原始数字只进 `perf-out/`（已 gitignore）
+或 CI artifact，不写进仓库文档。
+
+## 怎么跑
+
+```bash
+# 1) 构建 release/embed 形态（-tags "webview,embed_ui"）的二进制
+just webview-build                  # 产物 neo-src/bin/server-webview
+# 4.1 开发包的机器（Ubuntu 24.04 / Fedora 43+）：
+WEBVIEW_TAGS=webview,webkit41 just webview-build
+
+# 2) 固定场景测量（默认 auto：先 Mutter，起不来回退 Xvfb）
+just webview-memory                 # = smoke 场景，产物在 perf-out/memory-<时间戳>/
+
+# 单独跑 / 指定场景与显示后端
+scripts/measure-webview-memory.sh --scenario smoke --display xvfb --out perf-out/memory-smoke
+scripts/measure-webview-memory.sh --scenario soak  --display mutter --out perf-out/memory-soak
+```
+
+`just webview-build` 需要宿主有 GTK3/WebKitGTK 的开发包与 `pkg-config`。宿主只有运行时、
+没有 devel 包时，可以把 `PKG_CONFIG_PATH` / `PKG_CONFIG_SYSROOT_DIR` 指到一个与本机
+WebKit 版本一致的开发 sysroot 上再构建；不要在仓库里写死任何本机路径。
+
+测量前确认 `127.0.0.1:8080` 空闲（embed webview 的 URL 固定 8080）。
+
+产物结构：
+
+```
+perf-out/memory-<时间戳>/
+  samples.csv   metrics.json  screenshots/  app.log  display.env
+```
+
+## 指标口径
+
+- 主指标 PSS（`/proc/<pid>/smaps_rollup` 的 `Pss:`），按阶段取后 50% 样本的中位数；
+  应用合计 = `server-webview` + `WebKitWebProcess` + `WebKitNetworkProcess`
+  （+ `WebKitGPUProcess`，存在时）。桌面合成器（Mutter / Xvfb）单独记录，不计入合计。
+- USS 用 `Private_Clean + Private_Dirty + Private_Hugetlb`；RSS 只作辅助，不能单独下结论。
+- CPU = `/proc/<pid>/stat` 的 `utime+stime` 差分 / 墙钟 / `CLK_TCK`。
+- 进程每次采样都按 PPID 重新遍历，并按 `/proc/<pid>/exe` 的文件名归类
+  （`comm` 会被截断到 15 字符）。
+- `cold_idle` 只记录、不参与 summary（首帧/冷启动噪声）。
+- 斜率 `soak_slope_mb_per_min` 只在 `--scenario soak` 输出；smoke 的几十秒窗口算斜率
+  没有意义，输出 `null`。
+
+## 环境与可比性
+
+`metrics.json` 的 `environment` 记录 `display`（mutter|xvfb）、`build`、
+`webkit`、`screen`、`window`、`runner`、`commit`。只有这些字段全部一致的两次测量
+才允许互相比较；不匹配时 `check-memory-budget.py` 直接报「不可比」并退出 2，
+不产出假回归。
+
+- 参考机（真实桌面 + GPU + Mutter）：跑 soak，绝对值与 10 分钟斜率只在这里下结论。
+- CI（ubuntu-latest + Xvfb + 软件渲染）：跑 smoke，只做相对趋势；绝对上限只防
+  「明显爆炸」。Xvfb 下 `timer_cpu_pct` 常见 **80–100%**（一个核），这是软件合成
+  重算 `backdrop-filter` 的成本，不代表 GPU 桌面上的真实开销，禁止拿它和参考机数字
+  横向比较。
+
+## 预算检查与 CI 门禁
+
+```bash
+python3 scripts/check-memory-budget.py METRICS BASELINE [--max-regression 0.15] [--advisory]
+```
+
+- 相对回归：默认阈值 15%（`perf/memory-budget-ci.json` 的 `max_regression_pct`）。
+- 绝对上限：`ceilings`（`timer_cpu_pct`、`soak_slope_mb_per_min`）。
+- `--advisory`：超限也只 WARN、退出 0。CI 首版就是 advisory。
+
+`perf/memory-budget-ci.json` 是 CI 环境的阈值与期望环境标签。
+`perf/memory-baseline-ci.json` 是 CI 基线，**由维护者从一次 CI 产物人工确认后提交**，
+当前尚未 bootstrap：
+
+1. PR 上跑一次 `webview-perf` workflow，取 `perf-out/ci` artifact 里的 `metrics.json`；
+2. 人工审阅 summary 与 environment，确认没有明显异常；
+3. 把它作为 `perf/memory-baseline-ci.json` 提交（内容是 metrics.json 的子集即可，
+   至少包含 `scenario`、`environment`、`summary`）。
+
+更新基线同样走 `workflow_dispatch` 触发 + 人工审阅后提交，不在 PR 里顺手改。
+门禁先 advisory：`webview-perf` 不是 `main` 的必需检查，预算步骤带 `--advisory`
+只 WARN，所以超限不拦合并；而装包/构建/测量脚本这类基础设施失败会让 job 变红，
+不会被 `continue-on-error` 吞成绿色。连续两周数据稳定后，再把它加进必需检查。

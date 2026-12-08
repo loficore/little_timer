@@ -85,9 +85,9 @@ python3 scripts/check-memory-budget.py METRICS BASELINE [--max-regression 0.15] 
 
 `perf/memory-budget-ci.json` 是 CI 环境的阈值与期望环境标签。
 `perf/memory-baseline-ci.json` 是 CI 基线，**由维护者从一次 CI 产物人工确认后提交**。
-当前基线取自 2026-12-08 首次 `main` 运行（commit `0af7d6d`），只记录 PSS 两项：
-Xvfb 下 `timer_cpu_pct` 在 82–96% 之间波动，相对门禁会被噪声淹没，CPU 由 `ceilings`
-兜底，不做相对比较。
+当前基线取自 2026-12-08 `main` 的运行（Xvfb 路径默认关闭 dmabuf 之后的口径），
+只记录 PSS 两项：`timer_cpu_pct` 在 CI 上受渲染路径影响太大（正常是个位数，
+dmabuf 回退时会跳到 80% 以上），所以不放进相对门禁，由 `ceilings` 兜底。
 
 Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时）：
 
@@ -100,3 +100,17 @@ Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时�
 门禁先 advisory：`webview-perf` 不是 `main` 的必需检查，预算步骤带 `--advisory`
 只 WARN，所以超限不拦合并；而装包/构建/测量脚本这类基础设施失败会让 job 变红，
 不会被 `continue-on-error` 吞成绿色。连续两周数据稳定后，再把它加进必需检查。
+
+## 已知结论（2026-12）
+
+这些方向已经用同一套秤量过，收益低于门槛，不要重复投入：
+
+- **引擎地板**：空白页（`--scenario floor`）与完整 UI 的 idle PSS 差值，才是应用侧
+  可优化空间；WebKit 进程模型占大头，内存优化有上限。先看地板，再决定投多少。
+- **`backdrop-filter` 裁剪**：在参考机（GPU 合成）上去掉时钟玻璃、内容面板、
+  顶栏/底栏的模糊，`timer_cpu_pct` 的变化都在测量噪声内。软件渲染（Xvfb）下它确实
+  贵，但那是 CI 口径，不是参考机结论。
+- **七段管整块 `drop-shadow`**：去掉后收益低于 1 个百分点门槛；数字的发光主要由
+  `.seven-segment-seg.is-on` 的段级 `box-shadow` 提供，现状保留。
+- **字体子集**：把两个 CJK woff2 压到原来的约十分之一，PSS 只省个位数 MB；未启用，
+  仓库继续用完整字体（生僻字/字形回退风险也不值得为这点收益背）。

@@ -1,4 +1,6 @@
 # === Build Outputs ===
+__pycache__/
+*.pyc
 /.zig-cache/
 /.ziglng/
 /zig-out/
@@ -73,6 +75,8 @@ lerna-debug.log*
 !/scripts/ci-version.sh
 !/scripts/package-windows.sh
 !/scripts/smoke-windows-installer.sh
+!/scripts/webview-headless.sh
+!/scripts/measure-webview-memory.sh
 
 # === CI/CD ===
 /.github/*
@@ -125,3 +129,4 @@ design-audit/
 
 # perf 采集产物(大且含绝对路径,不入库)
 perf-out/
+

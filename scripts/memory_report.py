@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""把测量脚本产出的 samples.csv 汇总成 metrics.json（schema v1）。
+
+用法:
+    memory_report.py --samples samples.csv --out metrics.json \
+        --scenario smoke --environment display=xvfb --environment build=webview,embed_ui
+
+CSV 列（采样脚本写入，每次采样每个进程一行）:
+    ts,phase,process,pid,pss_kb,uss_kb,rss_kb,cpu_ticks,threads
+
+口径（与计划的 §3.1 一致）:
+- PSS 是主指标：按阶段取后 50% 样本、先对应用进程求和再取中位数；
+- CPU 用 utime+stime 差分 / 墙钟 / CLK_TCK；
+- 桌面合成器（mutter / Xvfb）单独记录，不计入应用合计；
+- cold_idle 只保留在 phases 里，不参与 summary（首帧/冷启动噪声）。
+"""
+
+import argparse
+import csv
+import json
+import os
+import statistics
+import sys
+
+SCHEMA = 1
+APP_PROCESSES = ("server-webview", "WebKitWebProcess", "WebKitNetworkProcess")
+COLUMNS = ("ts", "phase", "process", "pid", "pss_kb", "uss_kb", "rss_kb", "cpu_ticks", "threads")
+INT_COLUMNS = ("ts", "pid", "pss_kb", "uss_kb", "rss_kb", "cpu_ticks", "threads")
+
+
+def fail(message):
+    print(f"memory_report: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def load_rows(path):
+    if not os.path.exists(path):
+        fail(f"找不到 samples: {path}")
+    with open(path, newline="") as f:
+        reader = csv.DictReader(f)
+        missing = [c for c in COLUMNS if c not in (reader.fieldnames or [])]
+        if missing:
+            fail(f"samples 缺少列: {', '.join(missing)}")
+        rows = []
+        for raw in reader:
+            row = {"phase": raw["phase"], "process": raw["process"]}
+            for col in INT_COLUMNS:
+                try:
+                    row[col] = int(raw[col])
+                except (TypeError, ValueError):
+                    fail(f"列 {col} 不是整数: {raw!r}")
+            rows.append(row)
+    if not rows:
+        fail("samples 为空")
+    return rows
+
+
+def group_by_phase(rows):
+    phases = {}
+    for row in rows:
+        phases.setdefault(row["phase"], []).append(row)
+    for phase_rows in phases.values():
+        phase_rows.sort(key=lambda r: r["ts"])
+    return phases
+
+
+def app_rows(rows):
+    return [r for r in rows if r["process"] in APP_PROCESSES]
+
+
+def tail_medians(rows):
+    """返回 (pss_kb, uss_kb, rss_kb) 的中位数：后 50% 时间戳，逐时间戳求和后取中位。"""
+    timestamps = sorted({r["ts"] for r in rows})
+    tail_count = (len(timestamps) + 1) // 2
+    tail = timestamps[-tail_count:]
+    keep = set(tail)
+    by_ts = {}
+    for row in rows:
+        if row["ts"] in keep:
+            bucket = by_ts.setdefault(row["ts"], [0, 0, 0])
+            bucket[0] += row["pss_kb"]
+            bucket[1] += row["uss_kb"]
+            bucket[2] += row["rss_kb"]
+    if not by_ts:
+        fail("阶段内没有应用进程样本")
+    pss = statistics.median(v[0] for v in by_ts.values())
+    uss = statistics.median(v[1] for v in by_ts.values())
+    rss = statistics.median(v[2] for v in by_ts.values())
+    return pss, uss, rss
+
+
+def cpu_pct(rows):
+    """按时长取各 (process, pid) 的 cpu tick 差分之和 / 墙钟。"""
+    timestamps = sorted({r["ts"] for r in rows})
+    if len(timestamps) < 2:
+        return 0.0
+    wall = timestamps[-1] - timestamps[0]
+    if wall <= 0:
+        return 0.0
+    first = {}
+    last = {}
+    for row in rows:
+        key = (row["process"], row["pid"])
+        first.setdefault(key, row["cpu_ticks"])
+        last[key] = row["cpu_ticks"]
+    delta = sum(last[k] - first[k] for k in first)
+    return delta / os.sysconf("SC_CLK_TCK") / wall * 100
+
+
+def pss_series_mb(rows):
+    """阶段内逐时间戳的应用进程 PSS 之和（MB），用于 soak 斜率。"""
+    by_ts = {}
+    for row in rows:
+        by_ts[row["ts"]] = by_ts.get(row["ts"], 0) + row["pss_kb"]
+    return sorted(by_ts.items())
+
+
+def slope_mb_per_min(rows):
+    series = pss_series_mb(rows)
+    if len(series) < 2:
+        return 0.0
+    xs = [(ts - series[0][0]) / 60.0 for ts, _ in series]
+    ys = [kb / 1024.0 for _, kb in series]
+    mean_x = sum(xs) / len(xs)
+    mean_y = sum(ys) / len(ys)
+    var = sum((x - mean_x) ** 2 for x in xs)
+    if var == 0:
+        return 0.0
+    cov = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
+    return cov / var
+
+
+def summarize_phase(rows):
+    pss, uss, rss = tail_medians(app_rows(rows))
+    timestamps = sorted({r["ts"] for r in rows})
+    return {
+        "name": rows[0]["phase"],
+        "duration_s": timestamps[-1] - timestamps[0],
+        "samples": len(timestamps),
+        "summary": {
+            "pss_mb": round(pss / 1024, 1),
+            "uss_mb": round(uss / 1024, 1),
+            "rss_mb": round(rss / 1024, 1),
+            "cpu_pct": round(cpu_pct(app_rows(rows)), 1),
+        },
+    }
+
+
+def build(rows, scenario, environment):
+    phases = group_by_phase(rows)
+    for name, phase_rows in phases.items():
+        if not app_rows(phase_rows):
+            fail(f"阶段 {name} 没有应用进程样本（server-webview / WebKitWebProcess / WebKitNetworkProcess）")
+    for required in ("idle", "timer"):
+        if required not in phases:
+            fail(f"缺少阶段: {required}")
+
+    order = ["cold_idle", "idle", "timer", "nav", "paused"]
+    phase_docs = [summarize_phase(phases[name]) for name in order if name in phases]
+    for name in phases:
+        if name not in order:
+            phase_docs.append(summarize_phase(phases[name]))
+
+    summary = {
+        "idle_pss_mb": phase_docs[[p["name"] for p in phase_docs].index("idle")]["summary"]["pss_mb"],
+        "idle_cpu_pct": phase_docs[[p["name"] for p in phase_docs].index("idle")]["summary"]["cpu_pct"],
+        "timer_pss_mb": phase_docs[[p["name"] for p in phase_docs].index("timer")]["summary"]["pss_mb"],
+        "timer_cpu_pct": phase_docs[[p["name"] for p in phase_docs].index("timer")]["summary"]["cpu_pct"],
+        # 斜率只对 soak 有意义；smoke 的几十秒窗口算出来的斜率只是噪声。
+        "soak_slope_mb_per_min": round(slope_mb_per_min(app_rows(phases["timer"])), 2)
+        if scenario == "soak"
+        else None,
+    }
+
+    return {
+        "schema": SCHEMA,
+        "scenario": scenario,
+        "environment": environment,
+        "phases": phase_docs,
+        "summary": summary,
+    }
+
+
+def parse_environment(pairs):
+    env = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            fail(f"--environment 需要 KEY=VALUE: {pair}")
+        key, value = pair.split("=", 1)
+        env[key] = value
+    return env
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="samples.csv → metrics.json（schema v1）")
+    parser.add_argument("--samples", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--scenario", default="smoke")
+    parser.add_argument("--environment", action="append", default=[])
+    args = parser.parse_args(argv)
+
+    metrics = build(load_rows(args.samples), args.scenario, parse_environment(args.environment))
+
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(args.out, "w") as f:
+        json.dump(metrics, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -177,6 +177,28 @@ webview-inspect:
         echo "inspector 列表页: http://${WEBKIT_INSPECTOR_HTTP_SERVER} (旧版 WebKit 用 http://${WEBKIT_INSPECTOR_SERVER}) —— 同机浏览器打开,选 Little Timer → Inspect"
         just go-dev-webview
 
+# 无头 Mutter（Wayland + Xwayland 虚拟显示器）里跑 webview 开发流程。
+# 不依赖已登录桌面:从 SSH 会话就能起窗口。脚本把 DISPLAY/XAUTHORITY 写到
+# ${TMPDIR:-/tmp}/little-timer-headless/display.env;另开一个 shell source 它,
+# 就能用 xdotool 点击、ffmpeg -window_id 截窗口。需要 gtk/webkit 开发包(同 go-dev-webview)。
+# 换 state 目录: LT_HEADLESS_STATE_DIR=/path just webview-headless
+# 无头 Mutter（Wayland + Xwayland）里跑 webview 开发流程：从 SSH 起窗口，display.env 供 xdotool/截图
+webview-headless:
+        #!/usr/bin/env bash
+        set -e
+        {{ROOT}}/scripts/webview-headless.sh -- just go-dev-webview
+
+# WebView 生产形态（embed_ui）二进制，供 headless/内存测量使用。
+webview-build: stage-ui
+        @cd {{go_src}} && go build -tags "{{webview_tags}},embed_ui" -o bin/server-webview ./cmd/server
+
+# 在无头 Mutter/Xvfb 里跑固定内存/CPU 场景，产物在 perf-out/memory-<时间戳>。
+webview-memory: webview-build
+        #!/usr/bin/env bash
+        set -e
+        {{ROOT}}/scripts/measure-webview-memory.sh --scenario smoke \
+            --out "perf-out/memory-$(date +%Y%m%d-%H%M%S)"
+
 # 持续帧率计贴进真前端产物:构建 dist → 注入 assets/devprobe/cadence.js → vite preview 顶住 :5173 → 起 -tags webview 二进制。
 # 必须用 preview:apiClientSingleton 的 baseUrl 取 window.location.origin,纯静态服务器给不了 /api。
 # dist 每次 pnpm build 重生成,注入是临时的,不改 assets/src 任何源文件。
@@ -240,7 +262,8 @@ webview-image:
                 --build-arg https_proxy=${https_proxy:-${HTTPS_PROXY:-}} \
                 .
 
-webview-build:
+# 容器内构建（宿主没装 gtk/webkit 开发包时用；产物是 neo-src/bin/server）。
+webview-build-container:
         @podman run --rm --network=host -v "{{ROOT}}:/workspace:Z" -v little-timer-gomod:/root/go/pkg/mod -v little-timer-gocache:/root/.cache/go-build -w /workspace little-timer-webview:latest bash -c 'mkdir -p neo-src/bin && cd neo-src && go build -tags "{{webview_tags}},embed_ui" -o bin/server ./cmd/server && cd .. && bash scripts/generate-bindings.sh'
 
 # 打包发布产物：前端 build + go build (embed_ui) + tar.gz 到 dist/

@@ -149,8 +149,8 @@ Linux 安装包按系统 WebKit 分两个变体，不能互换：rpm 链 `webkit
 **如何使用**：
 
 ```bash
-just webview-image   # 构建/拉取带 WebView 依赖的构建镜像
-just webview-build   # 在容器内编译 -tags webview 的桌面版本
+just webview-image            # 构建/拉取带 WebView 依赖的构建镜像
+just webview-build-container  # 在容器内编译 -tags webview 的桌面版本
 ```
 
 **构建代理（Proxy）**：构建期代理通过 `HTTP_PROXY` / `HTTPS_PROXY` / `http_proxy` / `https_proxy` 环境变量透传进容器。容器以 `--network=host` 运行，因此容器内 `localhost:7897` 即指向宿主机的 Clash 代理。若 Clash 走的是本地 HTTP 代理（非 TUN 模式），必须同时设置**大写和小写**两套代理环境变量，否则部分工具链/依赖下载可能不走代理。

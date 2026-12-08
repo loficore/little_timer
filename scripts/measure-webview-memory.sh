@@ -89,55 +89,93 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "== 启动无头 webview（$DISPLAY_KIND，state=$STATE）"
-LT_HEADLESS_STATE_DIR="$STATE" \
-    "$ROOT/scripts/webview-headless.sh" --display "$DISPLAY_KIND" --state-dir "$STATE" -- \
-    "$BINARY" serve --webview --port "$PORT" --db-path "$STATE/db/little-timer.db" \
-    >"$APP_LOG" 2>&1 &
-HEADLESS_PID=$!
+stop_app() {
+    set +e
+    if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
+        kill "$APP_PID" 2>/dev/null
+    fi
+    pkill -f "db-path $STATE/db/little-timer.db" 2>/dev/null
+    if [[ -n "$HEADLESS_PID" ]] && kill -0 "$HEADLESS_PID" 2>/dev/null; then
+        kill "$HEADLESS_PID" 2>/dev/null
+        wait "$HEADLESS_PID" 2>/dev/null
+    fi
+    HEADLESS_PID=""
+    APP_PID=""
+    set -e
+}
 
-for _ in $(seq 1 200); do
-    [[ -f "$STATE/display.env" ]] && break
-    kill -0 "$HEADLESS_PID" 2>/dev/null || { echo "headless 启动失败，日志:" >&2; tail -30 "$APP_LOG" >&2; exit 1; }
-    sleep 0.1
-done
-[[ -f "$STATE/display.env" ]] || { echo "没有生成 display.env" >&2; exit 1; }
-# shellcheck disable=SC1090
-source "$STATE/display.env"
-cp "$STATE/display.env" "$OUT/display.env"
-KIND="${LT_HEADLESS_DISPLAY_KIND:-unknown}"
+# 启动一次；成功返回 0，失败返回 1（WebKitGTK 在无头 X 下偶发 SIGABRT，
+# 见计划 Task 3 的已知问题；调用方负责重试）。
+boot_app() {
+    echo "== 启动无头 webview（$DISPLAY_KIND，state=$STATE）"
+    rm -f "$STATE/display.env"
+    LT_HEADLESS_STATE_DIR="$STATE" \
+        "$ROOT/scripts/webview-headless.sh" --display "$DISPLAY_KIND" --state-dir "$STATE" -- \
+        "$BINARY" serve --webview --port "$PORT" --db-path "$STATE/db/little-timer.db" \
+        >"$APP_LOG" 2>&1 &
+    HEADLESS_PID=$!
 
-for _ in $(seq 1 300); do
-    curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1 && break
-    sleep 0.2
-done
-curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null || { echo "后端没起来，日志:" >&2; tail -30 "$APP_LOG" >&2; exit 1; }
-
-APP_PID=$(pgrep -f "server-webview serve --webview --port $PORT" | head -1 || true)
-[[ -n "$APP_PID" ]] || { echo "找不到 server-webview 进程" >&2; exit 1; }
-
-# GTK 会先建几个 1x1 / 200x200 的辅助窗口，同名搜索会先命中它们；
-# 取面积最大的那个才是真正的主窗口（800x600）。
-for _ in $(seq 1 100); do
-    WIN_ID=""
-    best_area=0
-    for id in $(xdotool search --name "Little" 2>/dev/null || true); do
-        WIDTH=0; HEIGHT=0; X=0; Y=0
-        eval "$(xdotool getwindowgeometry --shell "$id" 2>/dev/null || true)"
-        area=$(( WIDTH * HEIGHT ))
-        if (( area > best_area )); then
-            best_area=$area
-            WIN_ID=$id
-            WIN_X="${X:-0}"; WIN_Y="${Y:-0}"; WIN_W="${WIDTH:-800}"; WIN_H="${HEIGHT:-600}"
-        fi
+    for _ in $(seq 1 200); do
+        [[ -f "$STATE/display.env" ]] && break
+        kill -0 "$HEADLESS_PID" 2>/dev/null || return 1
+        sleep 0.1
     done
-    if [[ -n "$WIN_ID" ]] && (( best_area >= 400 * 300 )); then
+    [[ -f "$STATE/display.env" ]] || return 1
+    # shellcheck disable=SC1090
+    source "$STATE/display.env"
+    cp "$STATE/display.env" "$OUT/display.env"
+    KIND="${LT_HEADLESS_DISPLAY_KIND:-unknown}"
+
+    for _ in $(seq 1 300); do
+        curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null 2>&1 && break
+        sleep 0.2
+    done
+    curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null || return 1
+
+    APP_PID=$(pgrep -f "server-webview serve --webview --port $PORT" | head -1 || true)
+    [[ -n "$APP_PID" ]] || return 1
+
+    # GTK 会先建几个 1x1 / 200x200 的辅助窗口，同名搜索会先命中它们；
+    # 取面积最大的那个才是真正的主窗口（800x600）。
+    WIN_ID=""
+    for _ in $(seq 1 100); do
+        WIN_ID=""
+        best_area=0
+        for id in $(xdotool search --name "Little" 2>/dev/null || true); do
+            WIDTH=0; HEIGHT=0; X=0; Y=0
+            eval "$(xdotool getwindowgeometry --shell "$id" 2>/dev/null || true)"
+            area=$(( WIDTH * HEIGHT ))
+            if (( area > best_area )); then
+                best_area=$area
+                WIN_ID=$id
+                WIN_X="${X:-0}"; WIN_Y="${Y:-0}"; WIN_W="${WIDTH:-800}"; WIN_H="${HEIGHT:-600}"
+            fi
+        done
+        if [[ -n "$WIN_ID" ]] && (( best_area >= 400 * 300 )); then
+            break
+        fi
+        sleep 0.2
+    done
+    [[ -n "$WIN_ID" ]] || return 1
+    echo "窗口 $WIN_W x $WIN_H @ $WIN_X,$WIN_Y"
+    return 0
+}
+
+boot_attempts="${LT_BOOT_ATTEMPTS:-3}"
+for attempt in $(seq 1 "$boot_attempts"); do
+    if boot_app; then
         break
     fi
-    sleep 0.2
+    echo "启动失败（第 $attempt/$boot_attempts 次），日志尾部:" >&2
+    tail -20 "$APP_LOG" >&2 || true
+    stop_app
+    rm -rf "$STATE/db" "$STATE/runtime" 2>/dev/null || true
+    sleep 2
+    if [[ "$attempt" -eq "$boot_attempts" ]]; then
+        echo "webview 连续 $boot_attempts 次启动失败" >&2
+        exit 1
+    fi
 done
-[[ -n "$WIN_ID" ]] || { echo "找不到 webview 窗口" >&2; exit 1; }
-echo "窗口 $WIN_W x $WIN_H @ $WIN_X,$WIN_Y"
 
 # 800x600 布局坐标 → 实际窗口坐标
 click() {

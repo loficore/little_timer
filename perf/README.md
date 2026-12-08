@@ -17,7 +17,18 @@ just webview-memory                 # = smoke 场景，产物在 perf-out/memory
 # 单独跑 / 指定场景与显示后端
 scripts/measure-webview-memory.sh --scenario smoke --display xvfb --out perf-out/memory-smoke
 scripts/measure-webview-memory.sh --scenario soak  --display mutter --out perf-out/memory-soak
+
+# 引擎地板：窗口只加载空白页（LT_WEBVIEW_URL → data: URL），不 seed 不点计时，
+# 只跑 cold_idle(10s) + idle(20s)。用于把 WebKit 自身的固定开销与应用可控内存分开。
+scripts/measure-webview-memory.sh --scenario floor --display mutter --out perf-out/floor
 ```
+
+`floor` 场景的 `environment.page=floor`（应用场景是 `page=app`），`summary` 只有
+`idle_pss_mb` / `idle_cpu_pct`，没有 timer 键；顶层 `time_to_ready_ms` 是从脚本启动到
+主窗口出现的时间。若某个 WebKitGTK 版本拒绝 `data:` 顶层导航，脚本会自动回退到临时
+`python3 -m http.server` 承载同一张 floor 页，产物里同样记录 `page=floor`。
+`LT_WEBVIEW_URL` 是 `-tags "webview,embed_ui"` 二进制上的测量/调试钩子，生产不设置时
+行为不变。
 
 `just webview-build` 需要宿主有 GTK3/WebKitGTK 的开发包与 `pkg-config`。宿主只有运行时、
 没有 devel 包时，可以把 `PKG_CONFIG_PATH` / `PKG_CONFIG_SYSROOT_DIR` 指到一个与本机

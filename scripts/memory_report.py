@@ -146,12 +146,13 @@ def summarize_phase(rows):
     }
 
 
-def build(rows, scenario, environment):
+def build(rows, scenario, environment, time_to_ready_ms=None):
     phases = group_by_phase(rows)
     for name, phase_rows in phases.items():
         if not app_rows(phase_rows):
             fail(f"阶段 {name} 没有应用进程样本（server-webview / WebKitWebProcess / WebKitNetworkProcess）")
-    for required in ("idle", "timer"):
+    # floor 加载的是空白页，没有计时场景，只要求 idle。
+    for required in ("idle",) if scenario == "floor" else ("idle", "timer"):
         if required not in phases:
             fail(f"缺少阶段: {required}")
 
@@ -161,21 +162,30 @@ def build(rows, scenario, environment):
         if name not in order:
             phase_docs.append(summarize_phase(phases[name]))
 
-    summary = {
-        "idle_pss_mb": phase_docs[[p["name"] for p in phase_docs].index("idle")]["summary"]["pss_mb"],
-        "idle_cpu_pct": phase_docs[[p["name"] for p in phase_docs].index("idle")]["summary"]["cpu_pct"],
-        "timer_pss_mb": phase_docs[[p["name"] for p in phase_docs].index("timer")]["summary"]["pss_mb"],
-        "timer_cpu_pct": phase_docs[[p["name"] for p in phase_docs].index("timer")]["summary"]["cpu_pct"],
-        # 斜率只对 soak 有意义；smoke 的几十秒窗口算出来的斜率只是噪声。
-        "soak_slope_mb_per_min": round(slope_mb_per_min(app_rows(phases["timer"])), 2)
-        if scenario == "soak"
-        else None,
-    }
+    idle = phase_docs[[p["name"] for p in phase_docs].index("idle")]["summary"]
+    if scenario == "floor":
+        summary = {
+            "idle_pss_mb": idle["pss_mb"],
+            "idle_cpu_pct": idle["cpu_pct"],
+        }
+    else:
+        timer = phase_docs[[p["name"] for p in phase_docs].index("timer")]["summary"]
+        summary = {
+            "idle_pss_mb": idle["pss_mb"],
+            "idle_cpu_pct": idle["cpu_pct"],
+            "timer_pss_mb": timer["pss_mb"],
+            "timer_cpu_pct": timer["cpu_pct"],
+            # 斜率只对 soak 有意义；smoke 的几十秒窗口算出来的斜率只是噪声。
+            "soak_slope_mb_per_min": round(slope_mb_per_min(app_rows(phases["timer"])), 2)
+            if scenario == "soak"
+            else None,
+        }
 
     return {
         "schema": SCHEMA,
         "scenario": scenario,
         "environment": environment,
+        "time_to_ready_ms": time_to_ready_ms,
         "phases": phase_docs,
         "summary": summary,
     }
@@ -196,10 +206,16 @@ def main(argv=None):
     parser.add_argument("--samples", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--scenario", default="smoke")
+    parser.add_argument("--time-to-ready-ms", type=int, default=None)
     parser.add_argument("--environment", action="append", default=[])
     args = parser.parse_args(argv)
 
-    metrics = build(load_rows(args.samples), args.scenario, parse_environment(args.environment))
+    metrics = build(
+        load_rows(args.samples),
+        args.scenario,
+        parse_environment(args.environment),
+        args.time_to_ready_ms,
+    )
 
     out_dir = os.path.dirname(os.path.abspath(args.out))
     os.makedirs(out_dir, exist_ok=True)

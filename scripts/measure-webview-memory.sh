@@ -3,7 +3,7 @@
 #
 # 用法:
 #   scripts/measure-webview-memory.sh [--binary PATH] [--out DIR] \
-#       [--scenario smoke|soak] [--display auto|mutter|xvfb]
+#       [--scenario smoke|soak|floor] [--display auto|mutter|xvfb]
 #
 # 产物（默认 perf-out/memory-<时间戳>/）:
 #   samples.csv  metrics.json  screenshots/  app.log  display.env
@@ -26,7 +26,9 @@ usage() {
 
   --binary PATH             默认 neo-src/bin/server-webview
   --out DIR                 默认 perf-out/memory-<时间戳>
-  --scenario smoke|soak     默认 smoke（soak 用于发布前 10 分钟斜率）
+  --scenario smoke|soak|floor
+                            默认 smoke（soak 用于发布前 10 分钟斜率；
+                            floor 只加载空白页，量 WebKit 引擎地板）
   --display auto|mutter|xvfb
 EOF
 }
@@ -43,8 +45,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$SCENARIO" in
-    smoke|soak) ;;
-    *) echo "--scenario 只接受 smoke|soak" >&2; exit 2 ;;
+    smoke|soak|floor) ;;
+    *) echo "--scenario 只接受 smoke|soak|floor" >&2; exit 2 ;;
 esac
 case "$DISPLAY_KIND" in
     auto|mutter|xvfb) ;;
@@ -75,6 +77,12 @@ APP_LOG="$OUT/app.log"
 HEADLESS_PID=""
 APP_PID=""
 WIN_ID=""
+START_MS=$(date +%s%3N)
+TIME_TO_READY_MS=""
+PAGE=app
+FLOOR_URL=""
+FLOOR_SERVER_PID=""
+FLOOR_DIR=""
 
 cleanup() {
     set +e
@@ -86,8 +94,52 @@ cleanup() {
         kill "$HEADLESS_PID" 2>/dev/null
         wait "$HEADLESS_PID" 2>/dev/null
     fi
+    if [[ -n "$FLOOR_SERVER_PID" ]] && kill -0 "$FLOOR_SERVER_PID" 2>/dev/null; then
+        kill "$FLOOR_SERVER_PID" 2>/dev/null
+        wait "$FLOOR_SERVER_PID" 2>/dev/null
+    fi
+    [[ -n "$FLOOR_DIR" ]] && rm -rf "$FLOOR_DIR"
 }
 trap cleanup EXIT INT TERM
+
+# ---- floor 场景：窗口只加载空白页，量 WebKit 引擎地板 ----
+# 默认用内联 data: URL（webview_go 文档明确支持 data:text/html 导航）；
+# 若某个 WebKitGTK 版本拒绝 data: 顶层导航，启动失败后自动回退到本地
+# http.server 承载同一张 floor 页（临时目录随脚本退出清理）。
+floor_data_url() {
+    printf '%s' 'data:text/html,<style>body{background:%23000;color:%23fff}</style><h1>LT-FLOOR</h1>'
+}
+
+pick_free_port() {
+    python3 - <<'PY'
+import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()
+PY
+}
+
+start_floor_http_server() {
+    local port
+    port=$(pick_free_port)
+    FLOOR_DIR=$(mktemp -d)
+    printf '%s\n' '<!doctype html><style>body{background:#000;color:#fff}</style><h1>LT-FLOOR</h1>' \
+        > "$FLOOR_DIR/floor.html"
+    python3 -m http.server "$port" --bind 127.0.0.1 -d "$FLOOR_DIR" >"$OUT/floor-http.log" 2>&1 &
+    FLOOR_SERVER_PID=$!
+    for _ in $(seq 1 50); do
+        curl -sf "http://127.0.0.1:$port/floor.html" >/dev/null 2>&1 && break
+        sleep 0.1
+    done
+    curl -sf "http://127.0.0.1:$port/floor.html" >/dev/null || return 1
+    FLOOR_URL="http://127.0.0.1:$port/floor.html"
+}
+
+if [[ "$SCENARIO" == floor ]]; then
+    PAGE=floor
+    FLOOR_URL=$(floor_data_url)
+fi
 
 stop_app() {
     set +e
@@ -110,6 +162,7 @@ boot_app() {
     echo "== 启动无头 webview（$DISPLAY_KIND，state=$STATE）"
     rm -f "$STATE/display.env"
     LT_HEADLESS_STATE_DIR="$STATE" \
+        LT_WEBVIEW_URL="$FLOOR_URL" \
         "$ROOT/scripts/webview-headless.sh" --display "$DISPLAY_KIND" --state-dir "$STATE" -- \
         "$BINARY" serve --webview --port "$PORT" --db-path "$STATE/db/little-timer.db" \
         >"$APP_LOG" 2>&1 &
@@ -132,7 +185,15 @@ boot_app() {
     done
     curl -sf "http://127.0.0.1:$PORT/api/state" >/dev/null || return 1
 
-    APP_PID=$(pgrep -f "server-webview serve --webview --port $PORT" | head -1 || true)
+    # 只认可执行文件本身：pgrep -f 也会匹配到 headless 包装脚本（它的命令行里
+    # 带着被启动的 server-webview 参数），上一次运行残留的包装脚本还会拿到更小的
+    # pid。取最后一个匹配（即本次启动的进程），避免把采样挂到已死的旧进程上。
+    APP_PID=""
+    for pid in $(pgrep -f "server-webview serve --webview --port $PORT" 2>/dev/null || true); do
+        if [[ "$(basename "$(readlink "/proc/$pid/exe" 2>/dev/null || true)")" == "server-webview" ]]; then
+            APP_PID=$pid
+        fi
+    done
     [[ -n "$APP_PID" ]] || return 1
 
     # GTK 会先建几个 1x1 / 200x200 的辅助窗口，同名搜索会先命中它们；
@@ -157,25 +218,45 @@ boot_app() {
         sleep 0.2
     done
     [[ -n "$WIN_ID" ]] || return 1
-    echo "窗口 $WIN_W x $WIN_H @ $WIN_X,$WIN_Y"
+    # 首次拿到主窗口即视为「就绪」：从脚本启动到窗口出现的墙钟时间。
+    if [[ -z "$TIME_TO_READY_MS" ]]; then
+        TIME_TO_READY_MS=$(( $(date +%s%3N) - START_MS ))
+    fi
+    echo "窗口 $WIN_W x $WIN_H @ $WIN_X,$WIN_Y（time_to_ready ${TIME_TO_READY_MS}ms）"
     return 0
 }
 
-boot_attempts="${LT_BOOT_ATTEMPTS:-3}"
-for attempt in $(seq 1 "$boot_attempts"); do
-    if boot_app; then
-        break
-    fi
-    echo "启动失败（第 $attempt/$boot_attempts 次），日志尾部:" >&2
-    tail -20 "$APP_LOG" >&2 || true
-    stop_app
-    rm -rf "$STATE/db" "$STATE/runtime" 2>/dev/null || true
-    sleep 2
-    if [[ "$attempt" -eq "$boot_attempts" ]]; then
-        echo "webview 连续 $boot_attempts 次启动失败" >&2
+boot_with_retries() {
+    local boot_attempts="${LT_BOOT_ATTEMPTS:-3}"
+    local attempt
+    for attempt in $(seq 1 "$boot_attempts"); do
+        if boot_app; then
+            return 0
+        fi
+        echo "启动失败（第 $attempt/$boot_attempts 次），日志尾部:" >&2
+        tail -20 "$APP_LOG" >&2 || true
+        stop_app
+        rm -rf "$STATE/db" "$STATE/runtime" 2>/dev/null || true
+        sleep 2
+    done
+    echo "webview 连续 $boot_attempts 次启动失败" >&2
+    return 1
+}
+
+if ! boot_with_retries; then
+    if [[ "$SCENARIO" == floor ]]; then
+        # data: 顶层导航不被接受时的兜底：本地静态服务同一张 floor 页。
+        echo "floor 页 data: URL 启动失败，回退到本地 http.server" >&2
+        if start_floor_http_server && boot_with_retries; then
+            :
+        else
+            echo "floor 页（data: 与 http 两种方式）都无法启动" >&2
+            exit 1
+        fi
+    else
         exit 1
     fi
-done
+fi
 
 # 800x600 布局坐标 → 实际窗口坐标
 click() {
@@ -197,9 +278,12 @@ post_json() {
 }
 
 # ---- seed：一个习惯集 + 一个习惯（mutation 必须带 version，乐观锁门禁）----
-post_json /api/habit-sets '{"name":"Bench","color":"#6366f1","version":0}' >/dev/null
-SET_ID=$(api_get /api/habit-sets | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
-post_json /api/habits "{\"set_id\":$SET_ID,\"name\":\"Read\",\"goal_seconds\":1500,\"color\":\"#6366f1\",\"version\":0}" >/dev/null
+# floor 只加载空白页，不 seed、不点计时。
+if [[ "$SCENARIO" != floor ]]; then
+    post_json /api/habit-sets '{"name":"Bench","color":"#6366f1","version":0}' >/dev/null
+    SET_ID=$(api_get /api/habit-sets | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+    post_json /api/habits "{\"set_id\":$SET_ID,\"name\":\"Read\",\"goal_seconds\":1500,\"color\":\"#6366f1\",\"version\":0}" >/dev/null
+fi
 
 # ---- 采样 ----
 proc_field() { # pid file key
@@ -313,38 +397,44 @@ run_phase() { # name seconds
     shot "$name"
 }
 
-if [[ "$SCENARIO" == soak ]]; then
-    COLD=15; IDLE=60; TIMER=600; NAV=30; PAUSED=60
+if [[ "$SCENARIO" == floor ]]; then
+    # 引擎地板：只有冷启动与 idle，没有计时/导航/暂停相位。
+    run_phase cold_idle 10
+    run_phase idle 20
 else
-    COLD=10; IDLE=20; TIMER=30; NAV=10; PAUSED=10
+    if [[ "$SCENARIO" == soak ]]; then
+        COLD=15; IDLE=60; TIMER=600; NAV=30; PAUSED=60
+    else
+        COLD=10; IDLE=20; TIMER=30; NAV=10; PAUSED=10
+    fi
+
+    run_phase cold_idle "$COLD"
+    run_phase idle "$IDLE"
+
+    # ---- timer：选择习惯 → 开始 → 断言后端真的在跑 ----
+    click 309 168          # 打开习惯选择
+    click 400 355          # 选第一个习惯
+    click 337 499          # 开始
+    if ! wait_timer_running; then
+        shot timer-start-failed
+        echo "计时器没有启动（后端 is_running != true）；截图在 $OUT/screenshots" >&2
+        exit 1
+    fi
+    run_phase timer "$TIMER"
+
+    # ---- nav：习惯 → AI → 计划 → 统计 → 设置 → 专注 ----
+    click 306 570
+    click 506 570
+    click 703 570
+    click 700 25
+    click 765 25
+    click 106 570
+    run_phase nav "$NAV"
+
+    # ---- paused：暂停后 CPU/动画应停下 ----
+    click 269 499
+    run_phase paused "$PAUSED"
 fi
-
-run_phase cold_idle "$COLD"
-run_phase idle "$IDLE"
-
-# ---- timer：选择习惯 → 开始 → 断言后端真的在跑 ----
-click 309 168          # 打开习惯选择
-click 400 355          # 选第一个习惯
-click 337 499          # 开始
-if ! wait_timer_running; then
-    shot timer-start-failed
-    echo "计时器没有启动（后端 is_running != true）；截图在 $OUT/screenshots" >&2
-    exit 1
-fi
-run_phase timer "$TIMER"
-
-# ---- nav：习惯 → AI → 计划 → 统计 → 设置 → 专注 ----
-click 306 570
-click 506 570
-click 703 570
-click 700 25
-click 765 25
-click 106 570
-run_phase nav "$NAV"
-
-# ---- paused：暂停后 CPU/动画应停下 ----
-click 269 499
-run_phase paused "$PAUSED"
 
 cleanup
 trap - EXIT INT TERM
@@ -372,8 +462,10 @@ python3 "$ROOT/scripts/memory_report.py" \
     --samples "$SAMPLES" \
     --out "$OUT/metrics.json" \
     --scenario "$SCENARIO" \
+    --time-to-ready-ms "$TIME_TO_READY_MS" \
     --environment "display=$KIND" \
     --environment "build=webview,embed_ui" \
+    --environment "page=$PAGE" \
     --environment "webkit=$WEBKIT_VERSION" \
     --environment "screen=${SCREEN:-unknown}" \
     --environment "window=${WIN_W}x${WIN_H}" \
@@ -384,14 +476,17 @@ python3 - "$OUT/metrics.json" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))
 env = m["environment"]
-print(f"scenario={m['scenario']} display={env.get('display')} build={env.get('build')} webkit={env.get('webkit')}")
+print(f"scenario={m['scenario']} display={env.get('display')} build={env.get('build')} page={env.get('page')} webkit={env.get('webkit')} time_to_ready={m.get('time_to_ready_ms')}ms")
 print(f"{'phase':<10}{'samples':>8}{'dur_s':>8}{'pss_mb':>10}{'uss_mb':>10}{'rss_mb':>10}{'cpu_%':>8}")
 for p in m["phases"]:
     s = p["summary"]
     print(f"{p['name']:<10}{p['samples']:>8}{p['duration_s']:>8}{s['pss_mb']:>10}{s['uss_mb']:>10}{s['rss_mb']:>10}{s['cpu_pct']:>8}")
 s = m["summary"]
-slope = s["soak_slope_mb_per_min"]
-slope_text = "n/a" if slope is None else f"{slope}MB/min"
-print(f"summary: idle_pss={s['idle_pss_mb']}MB idle_cpu={s['idle_cpu_pct']}% timer_pss={s['timer_pss_mb']}MB timer_cpu={s['timer_cpu_pct']}% slope={slope_text}")
+line = f"summary: idle_pss={s['idle_pss_mb']}MB idle_cpu={s['idle_cpu_pct']}%"
+if "timer_pss_mb" in s:
+    slope = s["soak_slope_mb_per_min"]
+    slope_text = "n/a" if slope is None else f"{slope}MB/min"
+    line += f" timer_pss={s['timer_pss_mb']}MB timer_cpu={s['timer_cpu_pct']}% slope={slope_text}"
+print(line)
 PY
 echo "产物: $OUT"

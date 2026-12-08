@@ -143,6 +143,24 @@ class MemoryReportTest(unittest.TestCase):
         res = run(os.path.join(self.tmp, "nope.csv"), self.out)
         self.assertNotEqual(res.returncode, 0)
 
+    def test_floor_scenario_only_requires_idle(self):
+        write_csv(self.samples, idle_rows())  # 没有 timer 样本
+        res = run(self.samples, self.out, "--scenario", "floor", "--time-to-ready-ms", "1870")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(self.out) as f:
+            metrics = json.load(f)
+        self.assertEqual(metrics["scenario"], "floor")
+        self.assertEqual(metrics["time_to_ready_ms"], 1870)
+        self.assertNotIn("timer_cpu_pct", metrics["summary"])
+
+    def test_smoke_carries_time_to_ready(self):
+        write_csv(self.samples, idle_rows() + timer_rows())
+        res = run(self.samples, self.out, "--scenario", "smoke", "--time-to-ready-ms", "2100")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(self.out) as f:
+            metrics = json.load(f)
+        self.assertEqual(metrics["time_to_ready_ms"], 2100)
+
 
 if __name__ == "__main__":
     unittest.main()

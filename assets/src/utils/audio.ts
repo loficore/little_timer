@@ -79,10 +79,6 @@ export class AudioEngine {
   }
 
   playTick(): void {
-    if (!this.preferences.sound_enabled || !this.preferences.sound_tick) {
-      return;
-    }
-
     const audio = this.ensureTickAudio();
     if (!audio) {
       return;
@@ -106,9 +102,6 @@ export class AudioEngine {
 
   playFinish(): void {
     this.stopTick();
-    if (!this.preferences.sound_enabled || !this.preferences.sound_finish) {
-      return;
-    }
 
     const audio = this.ensureFinishAudio();
     if (!audio) {
@@ -120,6 +113,8 @@ export class AudioEngine {
 
   // 按偏好惰性创建：默认 sound_tick=false，启动时不该为它建元素、
   // 更不该把 68 秒的滴答声预拉进内存。
+  // 偏好条件只在这里判一次：playTick/playFinish 直接用返回值决定放不放，
+  // unlock 也复用同一处判断。
   private ensureTickAudio(): HTMLAudioElement | null {
     if (!this.preferences.sound_enabled || !this.preferences.sound_tick) {
       return null;

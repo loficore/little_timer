@@ -788,3 +788,79 @@ func TestEnqueueReparse_InFlightRollback(t *testing.T) {
 		t.Errorf("in-flight 冲突后 ai_jobs 行数应仍为 1, got %d", n)
 	}
 }
+
+// TestPeekNextQueuedJob_EmptyQueue 空队列时返回 (nil, nil),不报错。
+func TestPeekNextQueuedJob_EmptyQueue(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lt.db")
+	m := NewSqliteManager().Init(dbPath)
+	if err := m.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := m.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	c := m.AITasks()
+
+	job, err := c.PeekNextQueuedJob()
+	if err != nil {
+		t.Fatalf("PeekNextQueuedJob: %v", err)
+	}
+	if job != nil {
+		t.Fatalf("empty queue should return nil, got %+v", job)
+	}
+}
+
+// TestPeekNextQueuedJob_ReturnsQueuedRowWithoutMutating 有 queued 行时只读地返回
+// 该行,且不改变其 status(也不消耗队列:连续 peek 结果一致,随后仍可 claim)。
+func TestPeekNextQueuedJob_ReturnsQueuedRowWithoutMutating(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lt.db")
+	m := NewSqliteManager().Init(dbPath)
+	if err := m.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := m.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	c := m.AITasks()
+
+	taskID, err := c.CreateTask("peek 测试", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID, err := c.EnqueueJob(taskID, "openai_compat", "m", `{"v":1}`, domain.AIJobModeAppend)
+	if err != nil {
+		t.Fatalf("EnqueueJob: %v", err)
+	}
+
+	first, err := c.PeekNextQueuedJob()
+	if err != nil {
+		t.Fatalf("PeekNextQueuedJob: %v", err)
+	}
+	if first == nil || first.ID != jobID {
+		t.Fatalf("peek = %+v, want job %d", first, jobID)
+	}
+	if first.Status != domain.AIJobStatusQueued {
+		t.Errorf("peeked status = %q, want queued (peek 不得改 status)", first.Status)
+	}
+
+	second, err := c.PeekNextQueuedJob()
+	if err != nil {
+		t.Fatalf("second PeekNextQueuedJob: %v", err)
+	}
+	if second == nil || second.ID != jobID {
+		t.Fatalf("second peek = %+v, want same job %d", second, jobID)
+	}
+
+	claimed, err := c.ClaimNextQueuedJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("claim after peek = %+v, want job %d", claimed, jobID)
+	}
+	if claimed.Status != domain.AIJobStatusRunning {
+		t.Errorf("claimed status = %q, want running", claimed.Status)
+	}
+}

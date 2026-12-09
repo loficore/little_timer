@@ -788,6 +788,21 @@ func (c *AITasksCrud) ClaimNextQueuedJob() (*domain.AIJobRow, error) {
 	return scanAIJobRow(row)
 }
 
+// PeekNextQueuedJob 只读地查下一个待处理 job,不做任何写入。空队列返回
+// (nil, nil)。
+func (c *AITasksCrud) PeekNextQueuedJob() (*domain.AIJobRow, error) {
+	row := c.db.QueryRow(
+		`SELECT ` + aiJobCols + ` FROM ai_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1;`)
+	job, err := scanAIJobRow(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return job, nil
+}
+
 // RequeueJob 把 running 的 job 退回 queued,attempts 自增,started_at 清空。
 // 供 Worker 在遇到可重试错误(ErrRetryable)且未达上限时调用。
 func (c *AITasksCrud) RequeueJob(jobID int64) error {

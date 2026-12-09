@@ -21,19 +21,25 @@ func New(store Store) *Operations {
 // List 返回指定筛选条件下的任务,逐条带上子任务。
 //
 // 列表也带拆解步骤:AI 拆好的步骤要能在卡片上看到、进编辑弹窗修改,
-// 刷新页面后不能凭空消失。(任务量是本地单用户量级,逐条查询可接受。)
+// 刷新页面后不能凭空消失。子任务用一次 ListSubtasksBatch 批量取回再按
+// parent_id 分组,避免每条 task 一次 SQL 的 N+1(默认 limit=100 时从
+// 101 次往返降到 2 次)。
 func (o *Operations) List(status string, parentID *int64, limit, offset int) ([]TaskWithSubtasks, error) {
 	rows, err := o.store.ListTasks(status, parentID, limit, offset)
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]int64, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+	}
+	subsByParent, err := o.store.ListSubtasksBatch(ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]TaskWithSubtasks, 0, len(rows))
 	for i := range rows {
-		subs, err := o.store.ListSubtasks(rows[i].ID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, TaskWithSubtasks{Task: rows[i], Subtasks: subs})
+		out = append(out, TaskWithSubtasks{Task: rows[i], Subtasks: subsByParent[rows[i].ID]})
 	}
 	return out, nil
 }

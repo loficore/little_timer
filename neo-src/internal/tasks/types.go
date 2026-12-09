@@ -49,6 +49,7 @@ type Store interface {
 	GetTask(id int64) (*domain.TaskRow, []domain.SubtaskRow, error)
 	ListTasks(status string, parentID *int64, limit, offset int) ([]domain.TaskRow, error)
 	ListSubtasks(taskID int64) ([]domain.SubtaskRow, error)
+	ListSubtasksBatch(parentIDs []int64) (map[int64][]domain.SubtaskRow, error)
 	UpdateTask(id int64, fields storage.TaskUpdateFields, version int64) error
 	DeleteTask(id int64, version int64) error
 	SetAIStatus(taskID int64, status domain.AIStatus, errMsg string) error

@@ -864,3 +864,144 @@ func TestPeekNextQueuedJob_ReturnsQueuedRowWithoutMutating(t *testing.T) {
 		t.Errorf("claimed status = %q, want running", claimed.Status)
 	}
 }
+
+// TestListSubtasksBatch 验证批量取子任务:一次查询按 parent_id 分组,
+// 组内顺序与 ListSubtasks 一致(order_index, id),没有子任务的父任务
+// 不出现在 map 里,空入参返回空 map 且不报错。
+func TestListSubtasksBatch(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lt.db")
+	m := NewSqliteManager().Init(dbPath)
+	if err := m.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := m.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	c := m.AITasks()
+
+	taskA, err := c.CreateTask("A", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskB, err := c.CreateTask("B", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskC, err := c.CreateTask("C", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	noSubs, err := c.CreateTask("无子任务", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// order_index 故意与插入顺序相反,验证组内按 order_index 排序。
+	if _, err := c.CreateSubtask(taskA, "A-1", 10, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateSubtask(taskA, "A-0", 10, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateSubtask(taskB, "B-5", 10, nil, 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateSubtask(taskB, "B-3", 10, nil, 3); err != nil {
+		t.Fatal(err)
+	}
+	// taskC 两条 order_index 相同 → 按 id 升序(与 ListSubtasks 一致)。
+	if _, err := c.CreateSubtask(taskC, "C-1", 10, nil, 7); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateSubtask(taskC, "C-2", 10, nil, 7); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := c.ListSubtasksBatch([]int64{taskA, taskB, taskC, noSubs})
+	if err != nil {
+		t.Fatalf("ListSubtasksBatch: %v", err)
+	}
+	want := map[int64][]string{
+		taskA: {"A-0", "A-1"},
+		taskB: {"B-3", "B-5"},
+		taskC: {"C-1", "C-2"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("map 组数 = %d, want %d: %+v", len(got), len(want), got)
+	}
+	for id, wantTitles := range want {
+		subs, ok := got[id]
+		if !ok {
+			t.Fatalf("parent %d 不在 map 里", id)
+		}
+		if len(subs) != len(wantTitles) {
+			t.Fatalf("parent %d 子任务数 = %d, want %d", id, len(subs), len(wantTitles))
+		}
+		for i := range wantTitles {
+			if subs[i].Title != wantTitles[i] {
+				t.Errorf("parent %d 组内顺序 = %v, want %v", id, titlesOf(subs), wantTitles)
+				break
+			}
+			if subs[i].TaskID != id {
+				t.Errorf("parent %d 的子任务 TaskID = %d", id, subs[i].TaskID)
+			}
+		}
+	}
+	if _, ok := got[noSubs]; ok {
+		t.Error("没有子任务的父任务不应出现在 map 里")
+	}
+
+	empty, err := c.ListSubtasksBatch(nil)
+	if err != nil {
+		t.Fatalf("空入参不应报错: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Errorf("空入参应返回空 map, got %v", empty)
+	}
+}
+
+// TestListSubtasksBatch_ChunksLargeInput 验证入参超过单条 SQL 的变量上限
+// (SQLite 老版本 999)时自动分批,不报 "too many SQL variables"。
+func TestListSubtasksBatch_ChunksLargeInput(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lt.db")
+	m := NewSqliteManager().Init(dbPath)
+	if err := m.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := m.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	c := m.AITasks()
+
+	taskID, err := c.CreateTask("t", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateSubtask(taskID, "唯一子任务", 10, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	ids := []int64{taskID}
+	for i := 0; i < 1500; i++ {
+		ids = append(ids, int64(100000+i)) // 不存在的父任务:只为撑大占位符数量
+	}
+	got, err := c.ListSubtasksBatch(ids)
+	if err != nil {
+		t.Fatalf("ListSubtasksBatch(1501 ids): %v", err)
+	}
+	subs, ok := got[taskID]
+	if !ok || len(subs) != 1 || subs[0].Title != "唯一子任务" {
+		t.Fatalf("分批后应仍返回真实父任务的子任务, got %+v", got)
+	}
+}
+
+// titlesOf 抽出子任务标题,便于失败信息阅读。
+func titlesOf(subs []domain.SubtaskRow) []string {
+	out := make([]string, len(subs))
+	for i := range subs {
+		out[i] = subs[i].Title
+	}
+	return out
+}

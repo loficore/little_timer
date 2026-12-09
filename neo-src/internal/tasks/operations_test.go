@@ -176,3 +176,93 @@ func TestGet_NotFound(t *testing.T) {
 		t.Fatalf("err=%v, want ErrNotFound", err)
 	}
 }
+
+// countingStore 统计子任务查询次数,用来确认 List 已走批量查询。
+// 嵌入 Store 只覆写要观察的两个方法。
+type countingStore struct {
+	Store
+	listSubtasksCalls int
+	listBatchCalls    int
+}
+
+func (s *countingStore) ListSubtasks(taskID int64) ([]domain.SubtaskRow, error) {
+	s.listSubtasksCalls++
+	return s.Store.ListSubtasks(taskID)
+}
+
+func (s *countingStore) ListSubtasksBatch(parentIDs []int64) (map[int64][]domain.SubtaskRow, error) {
+	s.listBatchCalls++
+	return s.Store.ListSubtasksBatch(parentIDs)
+}
+
+// TestList_BatchesSubtasks：List 的结果与「逐条查询」的旧路径等价(顺序、
+// 每个 task 的子任务内容、无子任务的空值),且不再逐条调用 ListSubtasks。
+func TestList_BatchesSubtasks(t *testing.T) {
+	store := newStore(t)
+	ops := New(store)
+
+	// order_index 故意与插入顺序相反,同时覆盖 order_index 排序。
+	withTwo := mustCreate(t, ops, "两个子任务")
+	for i, title := range []string{"后", "先"} {
+		if _, err := ops.CreateSubtask(withTwo, SubtaskInput{Title: title, OrderIndex: 1 - i}); err != nil {
+			t.Fatalf("create subtask: %v", err)
+		}
+	}
+	withOne := mustCreate(t, ops, "一个子任务")
+	if _, err := ops.CreateSubtask(withOne, SubtaskInput{Title: "唯一"}); err != nil {
+		t.Fatalf("create subtask: %v", err)
+	}
+	mustCreate(t, ops, "没有子任务")
+
+	cs := &countingStore{Store: store}
+	got, err := New(cs).List("", nil, 100, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+
+	// 参照组:ListTasks + 逐条 ListSubtasks(改造前的语义)。
+	want, err := store.ListTasks("", nil, 100, 0)
+	if err != nil {
+		t.Fatalf("list tasks: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("返回 %d 个 task, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].Task.ID != want[i].ID {
+			t.Fatalf("第 %d 个 task id = %d, want %d(顺序须与 ListTasks 一致)",
+				i, got[i].Task.ID, want[i].ID)
+		}
+		wantSubs, err := store.ListSubtasks(want[i].ID)
+		if err != nil {
+			t.Fatalf("list subtasks: %v", err)
+		}
+		if len(got[i].Subtasks) != len(wantSubs) {
+			t.Fatalf("task %d 子任务数 = %d, want %d", want[i].ID, len(got[i].Subtasks), len(wantSubs))
+		}
+		for j := range wantSubs {
+			g, w := got[i].Subtasks[j], wantSubs[j]
+			if g.ID != w.ID || g.TaskID != w.TaskID || g.Title != w.Title ||
+				g.OrderIndex != w.OrderIndex || g.Status != w.Status || g.Version != w.Version {
+				t.Errorf("task %d 第 %d 个子任务 = %+v, want %+v", want[i].ID, j, g, w)
+			}
+		}
+	}
+
+	// 无子任务的 task 必须保持"空/nil"(旧行为:逐条查询无行 → nil 切片)。
+	for i := range got {
+		if got[i].Task.ID == withTwo || got[i].Task.ID == withOne {
+			continue
+		}
+		if got[i].Subtasks != nil {
+			t.Errorf("task %d 没有子任务,Subtasks 应为 nil, got %+v", got[i].Task.ID, got[i].Subtasks)
+		}
+	}
+
+	if cs.listSubtasksCalls != 0 {
+		t.Errorf("List 仍逐条查询子任务: ListSubtasks 调用 %d 次", cs.listSubtasksCalls)
+	}
+	if cs.listBatchCalls != 1 {
+		t.Errorf("ListSubtasksBatch 调用 %d 次, want 1", cs.listBatchCalls)
+	}
+}

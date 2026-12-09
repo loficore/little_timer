@@ -203,6 +203,51 @@ func (c *AITasksCrud) ListSubtasks(taskID int64) ([]domain.SubtaskRow, error) {
 	return out, rows.Err()
 }
 
+// subtaskBatchChunk 是单条 `IN (?,…)` 查询的占位符上限。
+//
+// SQLite 的绑定变量上限老版本是 999(SQLITE_MAX_VARIABLE_NUMBER),这里取
+// 900 留余量;调用方一次传更长的 ID 列表时按块分批查,最后合并结果。
+const subtaskBatchChunk = 900
+
+// ListSubtasksBatch 一次查出多个父任务的子任务,按 parent_id 分组返回。
+//
+// 组内顺序与 ListSubtasks 一致(order_index, id);没有子任务的父任务不出现在
+// map 里(取值得到 nil 切片)。parentIDs 为空时直接返回空 map,不拼 `IN ()`。
+func (c *AITasksCrud) ListSubtasksBatch(parentIDs []int64) (map[int64][]domain.SubtaskRow, error) {
+	out := make(map[int64][]domain.SubtaskRow, len(parentIDs))
+	for start := 0; start < len(parentIDs); start += subtaskBatchChunk {
+		chunk := parentIDs[start:min(start+subtaskBatchChunk, len(parentIDs))]
+		placeholders := strings.Repeat("?,", len(chunk)-1) + "?"
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := c.db.Query(
+			`SELECT `+subtaskCols+` FROM tasks
+			 WHERE parent_id IN (`+placeholders+`)
+			 ORDER BY parent_id, order_index, id;`,
+			args...,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrAITaskQueryFailed, err)
+		}
+		for rows.Next() {
+			s, err := scanSubtaskRow(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[s.TaskID] = append(out[s.TaskID], s)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrAITaskQueryFailed, err)
+		}
+	}
+	return out, nil
+}
+
 // GetTaskVersion 返回某 task 当前的乐观锁 version(读 tasks.version 单列)。
 // 供 worker / 内部 helper 在写之前取当前 server 版本。sql.ErrNoRows 在 task
 // 不存在时返回(由 caller 决定如何处理)。

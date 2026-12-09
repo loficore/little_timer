@@ -4,8 +4,10 @@ import { Header } from "./components/Header";
 import { t } from "./utils/i18n";
 import { getAPIClient } from "./utils/apiClientSingleton";
 import { getToday, getDaysAgo } from "./utils/formatters";
-import type { ApexOptions, ApexCharts as ApexChartsClass } from "apexcharts";
-import type { Chart as ChartJsClass, ChartConfiguration } from "chart.js";
+// 图表库收敛（Task 4）：统计页只依赖 chart.js 一套，静态 import 与动态 import
+// 在 viteSingleFile 产物里体积一致，静态写法更简单也少一次异步竞态。
+import { Chart, registerables } from "chart.js";
+import type { ArcElement, ChartConfiguration, Plugin } from "chart.js";
 import { isPerfDebugEnabled, isWebViewRuntime, logError, logPerf } from "./utils/logger";
 
 interface StatsPageProps {
@@ -69,6 +71,62 @@ const formatSecondsAsHoursAndMinutes = (totalSeconds: number): string => {
   return formatMinutesAsHoursAndMinutes(totalMinutes);
 };
 
+// 图表文字统一走应用自身的字体栈，避免 canvas 默认字体与页面观感脱节。
+const CHART_FONT_FAMILY =
+  "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+
+interface DonutCenterTextState {
+  label: string;
+  value: string;
+  labelColor: string;
+  valueColor: string;
+}
+
+/**
+ * 环形图中心文本插件：默认显示「总计 / 总时长」，
+ * 悬停某一段时改为显示该段的名字与时长（对齐原 ApexCharts 环形图语义）。
+ */
+const createDonutCenterTextPlugin = (state: DonutCenterTextState): Plugin<"doughnut"> => ({
+  id: "statsDonutCenterText",
+  afterDatasetsDraw(chart) {
+    const arc = chart.getDatasetMeta(0)?.data?.[0] as ArcElement | undefined;
+    const chartArea = chart.chartArea;
+    if (!arc || !chartArea) return;
+
+    // 环形图绘制在 chartArea 中央（legend 已从 chartArea 中扣除），
+    // 不能用 ArcElement.getCenterPoint：它返回的是弧段自身的中点。
+    const center = {
+      x: (chartArea.left + chartArea.right) / 2,
+      y: (chartArea.top + chartArea.bottom) / 2,
+    };
+    let label = state.label;
+    let value = state.value;
+
+    const activeElements = chart.tooltip?.getActiveElements?.() ?? [];
+    if (activeElements.length > 0) {
+      const index = activeElements[0]?.index;
+      if (typeof index === "number") {
+        const rawLabel = chart.data.labels?.[index];
+        label = typeof rawLabel === "string" || typeof rawLabel === "number" ? String(rawLabel) : "";
+        const raw = chart.data.datasets[0]?.data?.[index];
+        value = formatSecondsAsHoursAndMinutes(Number(raw ?? 0));
+      }
+    }
+
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = state.labelColor;
+    ctx.font = `500 12px ${CHART_FONT_FAMILY}`;
+    ctx.fillText(label, center.x, center.y - 13);
+    ctx.fillStyle = state.valueColor;
+    ctx.font = `600 18px ${CHART_FONT_FAMILY}`;
+    ctx.fillText(value, center.x, center.y + 9);
+    ctx.restore();
+  },
+});
+
 export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) => {
   const [timeRange, setTimeRange] = useState<TimeRange>("week");
   const [uiTimeRange, setUiTimeRange] = useState<TimeRange>("week");
@@ -78,18 +136,15 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
   const [selectedHabitId, setSelectedHabitId] = useState<number | null>(null);
   const [uiSelectedHabitId, setUiSelectedHabitId] = useState<number | null>(null);
   
-  const pieChartRef = useRef<HTMLDivElement>(null);
+  const pieChartCanvasRef = useRef<HTMLCanvasElement>(null);
   const barChartCanvasRef = useRef<HTMLCanvasElement>(null);
-  const pieChartInstanceRef = useRef<ApexChartsClass | null>(null);
-  const barChartInstanceRef = useRef<ChartJsClass<"bar"> | null>(null);
-  const ApexCtorRef = useRef<typeof ApexChartsClass | null>(null);
-  const ChartJsCtorRef = useRef<typeof import("chart.js").Chart | null>(null);
+  const pieChartInstanceRef = useRef<Chart<"doughnut"> | null>(null);
+  const barChartInstanceRef = useRef<Chart<"bar"> | null>(null);
   const ChartJsRegisteredRef = useRef(false);
   const isWebViewRef = useRef(getIsWebView());
   const isMountedRef = useRef(true);
   const chartRenderVersionRef = useRef(0);
-  const pieLastThemeModeRef = useRef<"light" | "dark" | null>(null);
-  const pieEmptyStateRef = useRef(true);
+  const pieCenterTextRef = useRef<DonutCenterTextState | null>(null);
   const pieUpdateQueueRef = useRef<Promise<void>>(Promise.resolve());
   const barUpdateQueueRef = useRef<Promise<void>>(Promise.resolve());
   const statsScrollRef = useRef<HTMLDivElement>(null);
@@ -103,13 +158,15 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
     isScrollingRef.current = paused;
 
     try {
-      if (pieChartInstanceRef.current) {
-        pieChartInstanceRef.current.updateOptions({
-          tooltip: {
-            enabled: !paused,
-            followCursor: false,
-          },
-        }, false, false);
+      const pieChart = pieChartInstanceRef.current;
+      if (pieChart) {
+        if (pieChart.options.plugins?.tooltip) {
+          pieChart.options.plugins.tooltip.enabled = !paused;
+        }
+        pieChart.options.events = paused
+          ? ["click", "touchstart", "touchmove"]
+          : ["mousemove", "mouseout", "click", "touchstart", "touchmove"];
+        pieChart.update("none");
       }
     } catch {
     }
@@ -131,7 +188,7 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
 
   const enqueueChartTask = (
     queueRef: { current: Promise<void> },
-    task: () => Promise<void>,
+    task: () => void | Promise<void>,
   ): Promise<void> => {
     queueRef.current = queueRef.current
       .catch(() => {
@@ -140,44 +197,11 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
     return queueRef.current;
   };
 
-  const chartAnimation = useMemo(() => {
-    if (isWebViewRef.current) {
-      return {
-        enabled: true,
-        easing: "easeinout" as const,
-        speed: 160,
-        animateGradually: { enabled: true, delay: 16 },
-        dynamicAnimation: { enabled: true, speed: 120 },
-      };
+  const ensureChartJsRegistered = () => {
+    if (!ChartJsRegisteredRef.current) {
+      Chart.register(...registerables);
+      ChartJsRegisteredRef.current = true;
     }
-
-    return {
-      enabled: true,
-      easing: "easeinout" as const,
-      speed: 320,
-      animateGradually: { enabled: true, delay: 36 },
-      dynamicAnimation: { enabled: true, speed: 220 },
-    };
-  }, []);
-
-  const loadApexCtor = async (): Promise<typeof ApexChartsClass> => {
-    if (!ApexCtorRef.current) {
-      const ApexChartsModule = await import("apexcharts");
-      ApexCtorRef.current = ApexChartsModule.default;
-    }
-    return ApexCtorRef.current;
-  };
-
-  const loadChartJsCtor = async (): Promise<typeof import("chart.js").Chart> => {
-    if (!ChartJsCtorRef.current) {
-      const ChartJsModule = await import("chart.js");
-      if (!ChartJsRegisteredRef.current) {
-        ChartJsModule.Chart.register(...ChartJsModule.registerables);
-        ChartJsRegisteredRef.current = true;
-      }
-      ChartJsCtorRef.current = ChartJsModule.Chart;
-    }
-    return ChartJsCtorRef.current;
   };
 
   const applyTimeRange = (range: TimeRange) => {
@@ -281,6 +305,7 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
       barChartInstanceRef.current?.destroy();
       pieChartInstanceRef.current = null;
       barChartInstanceRef.current = null;
+      pieCenterTextRef.current = null;
     };
   }, []);
 
@@ -353,90 +378,117 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
       if (typeof document === "undefined") return "";
       return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     };
-    const chartTextColor = readCssVar("--my-on-surface") || "#f3f4f6";
-    const chartMutedTextColor = readCssVar("--my-on-surface-variant") || "#9ca3af";
+    // 读主题 token；取不到时（jsdom / 样式未注入）按深浅主题给最低限度的兜底，
+    // 保证文字与底色不会同色。
+    const chartTextColor = readCssVar("--my-on-surface") || (isLightMode ? "#2a1f14" : "#f3f4f6");
+    const chartMutedTextColor = readCssVar("--my-on-surface-variant") || (isLightMode ? "#484131" : "#9ca3af");
     const chartGridColor = readCssVar("--my-outline") || "#374151";
     const chartAccentColor = readCssVar("--accent-color") || "#6366f1";
-    const chartThemeMode: "light" | "dark" = isLightMode ? "light" : "dark";
+    // tooltip 底色跟随卡片面 token（对齐 globals.css 里 apex tooltip 的既有着色）。
+    const chartTooltipBgColor = readCssVar("--my-surface-strong") || (isLightMode ? "#e7dac3" : "#202026");
 
-    const renderPieChart = async () => {
+    const renderPieChart = () => {
       const pieStartAt = performance.now();
       if (!isRenderActive()) return;
 
-      if (!pieChartRef.current || !pieChartRef.current.isConnected) {
+      if (!pieChartCanvasRef.current || !pieChartCanvasRef.current.isConnected) {
         // 饼图容器可能因快速切换被卸载，先销毁旧实例避免后续操作悬挂 DOM。
         pieChartInstanceRef.current?.destroy();
         pieChartInstanceRef.current = null;
-        pieLastThemeModeRef.current = null;
-        pieEmptyStateRef.current = true;
+        pieCenterTextRef.current = null;
         return;
       }
 
       if (!pieData.canShow) {
-        pieEmptyStateRef.current = true;
         // 无数据或筛选态下直接销毁，避免后续快速切换时在旧容器上 update。
         pieChartInstanceRef.current?.destroy();
         pieChartInstanceRef.current = null;
-        pieLastThemeModeRef.current = null;
+        pieCenterTextRef.current = null;
         return;
       }
 
-      pieEmptyStateRef.current = false;
+      if (
+        pieChartInstanceRef.current
+        && pieChartInstanceRef.current.canvas !== pieChartCanvasRef.current
+      ) {
+        // 新旧 canvas 已替换（条件渲染），销毁旧实例强制在新容器重建。
+        pieChartInstanceRef.current.destroy();
+        pieChartInstanceRef.current = null;
+        pieCenterTextRef.current = null;
+      }
 
       const totalSeconds = pieData.series.reduce((sum, value) => sum + value, 0);
-      const pieOptions: ApexOptions = {
-        series: pieData.series,
-        labels: pieData.labels,
-        chart: {
-          type: "donut",
-          height: 300,
-          background: "transparent",
-          animations: chartAnimation,
-        },
-        colors: pieData.colors,
-        plotOptions: {
-          pie: {
-            donut: {
-              labels: {
-                show: true,
-                name: { show: true, color: chartTextColor },
-                value: {
-                  show: true,
+      const pieEvents: (keyof HTMLElementEventMap)[] | undefined = isWebViewRef.current
+        ? (isScrollingRef.current
+          ? ["click", "touchstart", "touchmove"]
+          : ["mousemove", "mouseout", "click", "touchstart", "touchmove"])
+        : undefined;
+
+      if (!pieChartInstanceRef.current) {
+        ensureChartJsRegistered();
+        if (!isRenderActive() || !pieChartCanvasRef.current) return;
+
+        const centerText: DonutCenterTextState = {
+          label: "总计",
+          value: formatSecondsAsHoursAndMinutes(totalSeconds),
+          labelColor: chartMutedTextColor,
+          valueColor: chartTextColor,
+        };
+        pieCenterTextRef.current = centerText;
+
+        const pieConfig: ChartConfiguration<"doughnut"> = {
+          type: "doughnut",
+          data: {
+            labels: pieData.labels,
+            datasets: [
+              {
+                data: pieData.series,
+                backgroundColor: pieData.colors,
+                borderWidth: 0,
+              },
+            ],
+          },
+          plugins: [createDonutCenterTextPlugin(centerText)],
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: "65%",
+            animation: {
+              duration: isWebViewRef.current ? 180 : 300,
+              easing: "easeOutQuart" as const,
+            },
+            events: pieEvents,
+            plugins: {
+              legend: {
+                position: "bottom",
+                labels: {
                   color: chartTextColor,
-                  formatter: (val: number) => formatSecondsAsHoursAndMinutes(val),
+                  usePointStyle: true,
+                  pointStyle: "circle",
+                  boxWidth: 8,
+                  boxHeight: 8,
+                  padding: 12,
                 },
-                total: {
-                  show: true,
-                  label: "总计",
-                  color: chartTextColor,
-                  formatter: () => formatSecondsAsHoursAndMinutes(totalSeconds),
+              },
+              tooltip: {
+                enabled: !isScrollingRef.current,
+                backgroundColor: chartTooltipBgColor,
+                titleColor: chartTextColor,
+                bodyColor: chartTextColor,
+                borderColor: chartGridColor,
+                borderWidth: 1,
+                callbacks: {
+                  label: (context) => {
+                    const value = Number(context.raw ?? 0);
+                    return formatSecondsAsHoursAndMinutes(value);
+                  },
                 },
               },
             },
           },
-        },
-        legend: { position: "bottom", labels: { colors: chartTextColor } },
-        dataLabels: { enabled: false },
-        stroke: { show: false },
-        theme: { mode: chartThemeMode },
-        tooltip: {
-          theme: chartThemeMode,
-          enabled: !isScrollingRef.current,
-          shared: false,
-          intersect: false,
-          followCursor: false,
-          y: {
-            formatter: (val: number) => formatSecondsAsHoursAndMinutes(val),
-          },
-        },
-      };
+        };
 
-      if (!pieChartInstanceRef.current) {
-        const ApexCharts = await loadApexCtor();
-        if (!isRenderActive() || !pieChartRef.current) return;
-        pieChartInstanceRef.current = new ApexCharts(pieChartRef.current, pieOptions);
-        await pieChartInstanceRef.current.render();
-        pieLastThemeModeRef.current = chartThemeMode;
+        pieChartInstanceRef.current = new Chart(pieChartCanvasRef.current, pieConfig);
         if (!isRenderActive()) return;
         logPerf("Stats.chart.pie.initialRender", {
           points: pieData.series.length,
@@ -445,32 +497,43 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
         return;
       }
 
-      if (!isRenderActive() || !pieChartRef.current.isConnected) {
+      if (!isRenderActive() || !pieChartCanvasRef.current.isConnected) {
         pieChartInstanceRef.current?.destroy();
         pieChartInstanceRef.current = null;
-        pieLastThemeModeRef.current = null;
-        pieEmptyStateRef.current = true;
+        pieCenterTextRef.current = null;
         return;
       }
 
       try {
-        if (pieLastThemeModeRef.current !== chartThemeMode || pieEmptyStateRef.current) {
-          pieChartInstanceRef.current.updateOptions({
-            labels: pieData.labels,
-            colors: pieData.colors,
-            legend: { labels: { colors: chartTextColor } },
-            theme: { mode: chartThemeMode },
-            tooltip: { theme: chartThemeMode },
-          }, false, false);
-          pieLastThemeModeRef.current = chartThemeMode;
+        const pieChart = pieChartInstanceRef.current;
+        pieChart.data.labels = pieData.labels;
+        pieChart.data.datasets[0].data = pieData.series;
+        pieChart.data.datasets[0].backgroundColor = pieData.colors;
+
+        const legend = pieChart.options.plugins?.legend;
+        if (legend?.labels) {
+          legend.labels.color = chartTextColor;
         }
-        pieChartInstanceRef.current.updateSeries(pieData.series, true);
+        const tooltip = pieChart.options.plugins?.tooltip;
+        if (tooltip) {
+          tooltip.enabled = !isScrollingRef.current;
+          tooltip.backgroundColor = chartTooltipBgColor;
+          tooltip.titleColor = chartTextColor;
+          tooltip.bodyColor = chartTextColor;
+          tooltip.borderColor = chartGridColor;
+        }
+        if (pieCenterTextRef.current) {
+          pieCenterTextRef.current.value = formatSecondsAsHoursAndMinutes(totalSeconds);
+          pieCenterTextRef.current.labelColor = chartMutedTextColor;
+          pieCenterTextRef.current.valueColor = chartTextColor;
+        }
+
+        pieChart.update();
       } catch (error) {
-        // 组件切换时 ApexCharts 可能在已销毁节点上更新，重置实例避免后续连续异常。
+        // 图表更新失败时重建实例，避免后续状态持续损坏。
         pieChartInstanceRef.current?.destroy();
         pieChartInstanceRef.current = null;
-        pieLastThemeModeRef.current = null;
-        pieEmptyStateRef.current = true;
+        pieCenterTextRef.current = null;
         if (!isRenderActive()) return;
         throw error;
       }
@@ -480,7 +543,7 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
       });
     };
 
-    const renderBarChart = async () => {
+    const renderBarChart = () => {
       const barStartAt = performance.now();
       if (!isRenderActive()) return;
 
@@ -516,7 +579,7 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
       }
 
       if (!barChartInstanceRef.current) {
-        const ChartCtor = await loadChartJsCtor();
+        ensureChartJsRegistered();
         if (!isRenderActive() || !barChartCanvasRef.current) return;
 
         const config: ChartConfiguration<"bar"> = {
@@ -572,7 +635,7 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
           },
         };
 
-        barChartInstanceRef.current = new ChartCtor(barChartCanvasRef.current, config);
+        barChartInstanceRef.current = new Chart(barChartCanvasRef.current, config);
         if (!isRenderActive()) return;
         logPerf("Stats.chart.bar.initialRender", {
           points: barData.seriesData.length,
@@ -621,16 +684,16 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
       });
     };
 
-    void enqueueChartTask(pieUpdateQueueRef, async () => {
+    void enqueueChartTask(pieUpdateQueueRef, () => {
       if (!isRenderActive()) return;
-      await renderPieChart();
+      renderPieChart();
     }).catch((error) => {
       if (!isRenderActive()) return;
       logError("统计页饼图更新失败", error instanceof Error ? error : undefined);
     });
-    void enqueueChartTask(barUpdateQueueRef, async () => {
+    void enqueueChartTask(barUpdateQueueRef, () => {
       if (!isRenderActive()) return;
-      await renderBarChart();
+      renderBarChart();
     }).catch((error) => {
       if (!isRenderActive()) return;
       logError("统计页柱图更新失败", error instanceof Error ? error : undefined);
@@ -651,7 +714,7 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
         ...memoryInfo,
       });
     });
-  }, [isLoading, pieData, barData, chartAnimation]);
+  }, [isLoading, pieData, barData]);
 
   useEffect(() => {
     if (!isPerfDebugEnabled()) return;
@@ -795,12 +858,14 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
                 <div className="h-[300px] flex items-center justify-center">
                   <span className="loading loading-spinner loading-lg"></span>
                 </div>
-              ) : sessions.length === 0 ? (
+              ) : !pieData.canShow ? (
                 <div className="h-[300px] flex items-center justify-center text-base-content/50">
                   {t("stats.no_data")}
                 </div>
               ) : (
-                <div ref={pieChartRef}></div>
+                <div className="relative h-[300px] w-full">
+                  <canvas ref={pieChartCanvasRef} className="h-full w-full"></canvas>
+                </div>
               )}
             </div>
           </div>

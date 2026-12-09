@@ -321,6 +321,16 @@ func (m *BackupManager) swapDatabase(src string) error {
 	if err := m.sqlite.Close(); err != nil {
 		return fmt.Errorf("%w: close before swap: %v", ErrRestoreFailed, err)
 	}
+	// WAL 模式下主库文件旁边有 -wal / -shm 两个 sidecar。还原是整库替换：
+	// 旧 sidecar 必须在覆盖主库之前删掉，否则下次打开时旧 WAL 会被重放到
+	// 还原出来的库上。正常 Close 会 checkpoint 并删掉它们，但异常退出或
+	// 还有其它连接没关时会留下残留，所以这里显式清理（不存在视为成功）。
+	for _, suffix := range []string{"-wal", "-shm"} {
+		p := m.dbPath + suffix
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("%w: remove %s: %v", ErrRestoreFailed, p, err)
+		}
+	}
 	if err := os.Rename(src, m.dbPath); err != nil {
 		return fmt.Errorf("%w: rename: %v", ErrRestoreFailed, err)
 	}

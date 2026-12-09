@@ -4,7 +4,7 @@
 # 用法:
 #   scripts/measure-webview-memory.sh [--binary PATH] [--out DIR] \
 #       [--scenario smoke|soak|floor] [--display auto|mutter|xvfb] \
-#       [--wallpaper PATH]
+#       [--wallpaper PATH] [--app-url URL]
 #
 # 产物（默认 perf-out/memory-<时间戳>/）:
 #   samples.csv  metrics.json  screenshots/  app.log  display.env
@@ -23,6 +23,7 @@ PORT=8080
 WALLPAPER=""
 WALLPAPER_NAME=""
 WALLPAPER_SERVED=""
+APP_URL=""
 
 usage() {
     cat <<'EOF'
@@ -37,6 +38,10 @@ usage() {
   --wallpaper PATH          floor 场景的背景图（只允许配 --scenario floor）。
                             图片会被拷进临时 http 目录，floor 页用
                             background-image + background-size: cover 铺满
+  --app-url URL             app 场景要加载的页面（只允许配 --scenario smoke|soak）。
+                            默认 http://127.0.0.1:$PORT/?runtime=webview，
+                            与 embed 二进制的 defaultAppURL 一致；用于归因实验
+                            （例如加 query 打开前端的临时开关）。
 EOF
 }
 
@@ -47,6 +52,7 @@ while [[ $# -gt 0 ]]; do
         --scenario) SCENARIO="${2:?}"; shift 2 ;;
         --display) DISPLAY_KIND="${2:?}"; shift 2 ;;
         --wallpaper) WALLPAPER="${2:?}"; shift 2 ;;
+        --app-url) APP_URL="${2:?--app-url 需要 URL}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -63,6 +69,18 @@ esac
 if [[ -n "$WALLPAPER" && "$SCENARIO" != floor ]]; then
     echo "--wallpaper 只能配 --scenario floor" >&2
     exit 2
+fi
+if [[ -n "$APP_URL" && "$SCENARIO" == floor ]]; then
+    echo "--app-url 只能配 app 场景（smoke|soak）" >&2
+    exit 2
+fi
+if [[ -n "$APP_URL" && "$APP_URL" != http://* && "$APP_URL" != https://* ]]; then
+    echo "--app-url 需要 http:// 或 https:// 开头的 URL: $APP_URL" >&2
+    exit 2
+fi
+if [[ -z "$APP_URL" ]]; then
+    # 与 neo-src/internal/webview/url_embed.go 的 defaultAppURL 保持一致。
+    APP_URL="http://127.0.0.1:$PORT/?runtime=webview"
 fi
 if [[ -n "$WALLPAPER" ]]; then
     [[ -f "$WALLPAPER" ]] || { echo "找不到壁纸: $WALLPAPER" >&2; exit 1; }
@@ -212,8 +230,16 @@ stop_app() {
 boot_app() {
     echo "== 启动无头 webview（$DISPLAY_KIND，state=$STATE）"
     rm -f "$STATE/display.env"
+    # floor 场景加载空白页；app 场景加载 --app-url（默认等同生产 URL）。
+    local webview_url
+    if [[ "$SCENARIO" == floor ]]; then
+        webview_url="$FLOOR_URL"
+    else
+        webview_url="$APP_URL"
+    fi
+    echo "webview URL: $webview_url"
     LT_HEADLESS_STATE_DIR="$STATE" \
-        LT_WEBVIEW_URL="$FLOOR_URL" \
+        LT_WEBVIEW_URL="$webview_url" \
         "$ROOT/scripts/webview-headless.sh" --display "$DISPLAY_KIND" --state-dir "$STATE" -- \
         "$BINARY" serve --webview --port "$PORT" --db-path "$STATE/db/little-timer.db" \
         >"$APP_LOG" 2>&1 &

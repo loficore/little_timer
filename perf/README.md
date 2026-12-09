@@ -21,6 +21,14 @@ scripts/measure-webview-memory.sh --scenario soak  --display mutter --out perf-o
 # 引擎地板：窗口只加载空白页（LT_WEBVIEW_URL → data: URL），不 seed 不点计时，
 # 只跑 cold_idle(10s) + idle(20s)。用于把 WebKit 自身的固定开销与应用可控内存分开。
 scripts/measure-webview-memory.sh --scenario floor --display mutter --out perf-out/floor
+
+# 带壁纸的引擎地板：壁纸拷进临时 http 目录，floor 页用 background-image +
+# background-size: cover 铺满窗口，environment.wallpaper 记文件名（无则 none）。
+# 壁纸版必须走 http 载体；要和它比边际成本，基线也强制走 http（见下）。
+scripts/measure-webview-memory.sh --scenario floor --display mutter \
+    --wallpaper ~/.config/little_timer/wallpapers/<id>.jpg --out perf-out/floor-wallpaper
+LT_FLOOR_CARRIER=http scripts/measure-webview-memory.sh --scenario floor \
+    --display mutter --out perf-out/floor-http        # 同载体、无壁纸的对照
 ```
 
 `floor` 场景的 `environment.page=floor`（应用场景是 `page=app`），`summary` 只有
@@ -29,6 +37,13 @@ scripts/measure-webview-memory.sh --scenario floor --display mutter --out perf-o
 `python3 -m http.server` 承载同一张 floor 页，产物里同样记录 `page=floor`。
 `LT_WEBVIEW_URL` 是 `-tags "webview,embed_ui"` 二进制上的测量/调试钩子，生产不设置时
 行为不变。
+
+floor 页有两种载体，`environment.carrier` 记录实际用的那一种：
+
+- `data`（默认）：内联 `data:text/html,...`，零额外进程，是历史基线用的口径；
+- `http`：`python3 -m http.server` 承载同一张 floor 页。壁纸是独立资源，`data:` URL
+  引用不到，所以 `--wallpaper` 强制 `carrier=http`；`LT_FLOOR_CARRIER=http` 可以不配
+  壁纸也走 http，用来做同载体对照。**跨载体比较没有意义**（见「已知结论」）。
 
 `just webview-build` 需要宿主有 GTK3/WebKitGTK 的开发包与 `pkg-config`。宿主只有运行时、
 没有 devel 包时，可以把 `PKG_CONFIG_PATH` / `PKG_CONFIG_SYSROOT_DIR` 指到一个与本机
@@ -56,6 +71,11 @@ perf-out/memory-<时间戳>/
 - CPU = `/proc/<pid>/stat` 的 `utime+stime` 差分 / 墙钟 / `CLK_TCK`。
 - 进程每次采样都按 PPID 重新遍历，并按 `/proc/<pid>/exe` 的文件名归类
   （`comm` 会被截断到 15 字符）。
+- `summary.by_process`：idle 阶段按进程的 `pss_mb` / `cpu_pct`，口径与 summary 相同
+  （后 50% 样本、逐进程求中位数），按 PSS 降序。只含上面那组应用进程（合成器不在内），
+  样本稳定时各项之和与同一阶段的 `idle_pss_mb` 一致，用来回答「Go 后端 vs 各个
+  WebKit 进程各占多少」。`measure-webview-memory.sh` 总是带上它；单独跑
+  `memory_report.py` 时需要显式加 `--process-breakdown`。
 - `cold_idle` 只记录、不参与 summary（首帧/冷启动噪声）。
 - 斜率 `soak_slope_mb_per_min` 只在 `--scenario soak` 输出；smoke 的几十秒窗口算斜率
   没有意义，输出 `null`。
@@ -63,9 +83,12 @@ perf-out/memory-<时间戳>/
 ## 环境与可比性
 
 `metrics.json` 的 `environment` 记录 `display`（mutter|xvfb）、`build`、
-`webkit`、`screen`、`window`、`runner`、`commit`。只有这些字段全部一致的两次测量
-才允许互相比较；不匹配时 `check-memory-budget.py` 直接报「不可比」并退出 2，
-不产出假回归。
+`webkit`、`screen`、`window`、`runner`、`commit`、`page`、`carrier`（floor 页载体
+data|http|none）、`wallpaper`（文件名|none）。只有这些字段全部一致的两次测量
+才允许互相比较；`check-memory-budget.py` 硬校验 `runner` / `display` / `build` /
+`webkit` 四项，不匹配时直接报「不可比」并退出 2，不产出假回归。其余字段
+（尤其 `carrier` / `wallpaper` / `page`）需要人眼确认——拿 data: 载体的 floor
+去比 http 载体的 floor-wallpaper 就是假回归。
 
 - 参考机（真实桌面 + GPU + Mutter）：跑 soak，绝对值与 10 分钟斜率只在这里下结论。
 - CI（ubuntu-latest + Xvfb + 软件渲染）：跑 smoke，只做相对趋势。Xvfb 路径默认
@@ -107,6 +130,13 @@ Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时�
 
 - **引擎地板**：空白页（`--scenario floor`）与完整 UI 的 idle PSS 差值，才是应用侧
   可优化空间；WebKit 进程模型占大头，内存优化有上限。先看地板，再决定投多少。
+- **带壁纸场景**：一张 1200×1893 的 JPEG 铺在 floor 页上，同载体（http）比无壁纸
+  多的是个位数到十几 MB，量级就是那张图解码后的位图（1200×1893×4B ≈ 9 MB），落在
+  `WebKitWebProcess` 里。所以「无壁纸基线」确实偏低，但壁纸不是主要成本。
+  真正要小心的是**载体**：同一张空白页从 `data:` URL 换成本地 http，`WebKitNetworkProcess`
+  的记账就多出 20 MB 上下，与壁纸成本同量级——所以壁纸的边际成本只能用
+  `LT_FLOOR_CARRIER=http` 的同载体 floor 做基线，`environment.carrier` 记载体，
+  跨载体一律不可比。
 - **`backdrop-filter` 裁剪**：在参考机（GPU 合成）上去掉时钟玻璃、内容面板、
   顶栏/底栏的模糊，`timer_cpu_pct` 的变化都在测量噪声内。软件渲染（Xvfb）下它确实
   贵，但那是 CI 口径，不是参考机结论。

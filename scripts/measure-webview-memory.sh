@@ -3,14 +3,15 @@
 #
 # 用法:
 #   scripts/measure-webview-memory.sh [--binary PATH] [--out DIR] \
-#       [--scenario smoke|soak|floor] [--display auto|mutter|xvfb]
+#       [--scenario smoke|soak|floor] [--display auto|mutter|xvfb] \
+#       [--wallpaper PATH]
 #
 # 产物（默认 perf-out/memory-<时间戳>/）:
 #   samples.csv  metrics.json  screenshots/  app.log  display.env
 #
 # 前提: 已用 `just webview-build`（-tags "webview,embed_ui"）构建出 release/embed
 # 二进制；本机 8080 空闲（embedded URL 固定 8080）。数字只在同一 environment
-# （display/build/webkit/runner）之间比较。
+# （display/build/webkit/runner/wallpaper/carrier）之间比较。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,6 +20,9 @@ OUT=""
 SCENARIO=smoke
 DISPLAY_KIND=auto
 PORT=8080
+WALLPAPER=""
+WALLPAPER_NAME=""
+WALLPAPER_SERVED=""
 
 usage() {
     cat <<'EOF'
@@ -30,6 +34,9 @@ usage() {
                             默认 smoke（soak 用于发布前 10 分钟斜率；
                             floor 只加载空白页，量 WebKit 引擎地板）
   --display auto|mutter|xvfb
+  --wallpaper PATH          floor 场景的背景图（只允许配 --scenario floor）。
+                            图片会被拷进临时 http 目录，floor 页用
+                            background-image + background-size: cover 铺满
 EOF
 }
 
@@ -39,6 +46,7 @@ while [[ $# -gt 0 ]]; do
         --out) OUT="${2:?}"; shift 2 ;;
         --scenario) SCENARIO="${2:?}"; shift 2 ;;
         --display) DISPLAY_KIND="${2:?}"; shift 2 ;;
+        --wallpaper) WALLPAPER="${2:?}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -52,6 +60,22 @@ case "$DISPLAY_KIND" in
     auto|mutter|xvfb) ;;
     *) echo "--display 只接受 auto|mutter|xvfb" >&2; exit 2 ;;
 esac
+if [[ -n "$WALLPAPER" && "$SCENARIO" != floor ]]; then
+    echo "--wallpaper 只能配 --scenario floor" >&2
+    exit 2
+fi
+if [[ -n "$WALLPAPER" ]]; then
+    [[ -f "$WALLPAPER" ]] || { echo "找不到壁纸: $WALLPAPER" >&2; exit 1; }
+    WALLPAPER="$(cd "$(dirname "$WALLPAPER")" && pwd)/$(basename "$WALLPAPER")"
+    WALLPAPER_NAME="$(basename "$WALLPAPER")"
+    WALLPAPER_EXT="${WALLPAPER_NAME##*.}"
+    if [[ "$WALLPAPER_EXT" == "$WALLPAPER_NAME" || -z "$WALLPAPER_EXT" ]]; then
+        echo "--wallpaper 需要带扩展名的图片文件: $WALLPAPER_NAME" >&2
+        exit 1
+    fi
+    # http 目录里用固定文件名，避免壁纸文件名里的引号/空格破坏 CSS url()。
+    WALLPAPER_SERVED="wallpaper.$WALLPAPER_EXT"
+fi
 
 for bin in curl python3 xdotool ffmpeg; do
     command -v "$bin" >/dev/null 2>&1 || { echo "缺少 $bin" >&2; exit 1; }
@@ -83,6 +107,7 @@ PAGE=app
 FLOOR_URL=""
 FLOOR_SERVER_PID=""
 FLOOR_DIR=""
+FLOOR_CARRIER=""
 
 cleanup() {
     set +e
@@ -106,8 +131,20 @@ trap cleanup EXIT INT TERM
 # 默认用内联 data: URL（webview_go 文档明确支持 data:text/html 导航）；
 # 若某个 WebKitGTK 版本拒绝 data: 顶层导航，启动失败后自动回退到本地
 # http.server 承载同一张 floor 页（临时目录随脚本退出清理）。
+# 带壁纸时必须走 http：图片是独立资源，data: URL 引用不到它。
+floor_page_html() { # floor 页 HTML；壁纸存在时铺成整屏背景
+    local css='html,body{height:100%;margin:0;background:#000;color:#fff}'
+    if [[ -n "$WALLPAPER_SERVED" ]]; then
+        css="html,body{height:100%;margin:0;background:#000;color:#fff}body{background-image:url('$WALLPAPER_SERVED');background-size:cover;background-position:center;background-repeat:no-repeat}"
+    fi
+    printf '<!doctype html><style>%s</style><h1>LT-FLOOR</h1>\n' "$css"
+}
+
 floor_data_url() {
-    printf '%s' 'data:text/html,<style>body{background:%23000;color:%23fff}</style><h1>LT-FLOOR</h1>'
+    local html
+    html=$(floor_page_html)
+    html=${html//#/%23}
+    printf 'data:text/html,%s' "$html"
 }
 
 pick_free_port() {
@@ -121,11 +158,17 @@ PY
 }
 
 start_floor_http_server() {
+    if [[ -n "$FLOOR_SERVER_PID" ]] && kill -0 "$FLOOR_SERVER_PID" 2>/dev/null; then
+        return 0
+    fi
     local port
     port=$(pick_free_port)
+    [[ -n "$FLOOR_DIR" ]] && rm -rf "$FLOOR_DIR"
     FLOOR_DIR=$(mktemp -d)
-    printf '%s\n' '<!doctype html><style>body{background:#000;color:#fff}</style><h1>LT-FLOOR</h1>' \
-        > "$FLOOR_DIR/floor.html"
+    if [[ -n "$WALLPAPER" ]]; then
+        cp "$WALLPAPER" "$FLOOR_DIR/$WALLPAPER_SERVED"
+    fi
+    floor_page_html > "$FLOOR_DIR/floor.html"
     python3 -m http.server "$port" --bind 127.0.0.1 -d "$FLOOR_DIR" >"$OUT/floor-http.log" 2>&1 &
     FLOOR_SERVER_PID=$!
     for _ in $(seq 1 50); do
@@ -138,7 +181,15 @@ start_floor_http_server() {
 
 if [[ "$SCENARIO" == floor ]]; then
     PAGE=floor
-    FLOOR_URL=$(floor_data_url)
+    # LT_FLOOR_CARRIER=http 强制 floor 页走本地 http（默认 data: URL）。
+    # 壁纸版本来就必须走 http；要量「一张壁纸的边际成本」，两侧都用 http 载体。
+    if [[ -n "$WALLPAPER" || "${LT_FLOOR_CARRIER:-auto}" == http ]]; then
+        start_floor_http_server || { echo "floor 页的本地 http 服务启动失败" >&2; exit 1; }
+        FLOOR_CARRIER=http
+    else
+        FLOOR_URL=$(floor_data_url)
+        FLOOR_CARRIER=data
+    fi
 fi
 
 stop_app() {
@@ -244,11 +295,17 @@ boot_with_retries() {
 }
 
 if ! boot_with_retries; then
-    if [[ "$SCENARIO" == floor ]]; then
+    if [[ "$SCENARIO" == floor && "$FLOOR_CARRIER" == data ]]; then
         # data: 顶层导航不被接受时的兜底：本地静态服务同一张 floor 页。
         echo "floor 页 data: URL 启动失败，回退到本地 http.server" >&2
-        if start_floor_http_server && boot_with_retries; then
-            :
+        if start_floor_http_server; then
+            FLOOR_CARRIER=http
+            if boot_with_retries; then
+                :
+            else
+                echo "floor 页（data: 与 http 两种方式）都无法启动" >&2
+                exit 1
+            fi
         else
             echo "floor 页（data: 与 http 两种方式）都无法启动" >&2
             exit 1
@@ -463,9 +520,12 @@ python3 "$ROOT/scripts/memory_report.py" \
     --out "$OUT/metrics.json" \
     --scenario "$SCENARIO" \
     --time-to-ready-ms "$TIME_TO_READY_MS" \
+    --process-breakdown \
     --environment "display=$KIND" \
     --environment "build=webview,embed_ui" \
     --environment "page=$PAGE" \
+    --environment "carrier=${FLOOR_CARRIER:-none}" \
+    --environment "wallpaper=${WALLPAPER_NAME:-none}" \
     --environment "webkit=$WEBKIT_VERSION" \
     --environment "screen=${SCREEN:-unknown}" \
     --environment "window=${WIN_W}x${WIN_H}" \
@@ -488,5 +548,9 @@ if "timer_pss_mb" in s:
     slope_text = "n/a" if slope is None else f"{slope}MB/min"
     line += f" timer_pss={s['timer_pss_mb']}MB timer_cpu={s['timer_cpu_pct']}% slope={slope_text}"
 print(line)
+if "by_process" in s:
+    print("by_process (idle):")
+    for name, p in s["by_process"].items():
+        print(f"  {name:<22}{p['pss_mb']:>10.1f}MB{p['cpu_pct']:>8.1f}%")
 PY
 echo "产物: $OUT"

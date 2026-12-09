@@ -25,6 +25,11 @@ def write_json(path, payload):
         json.dump(payload, f)
 
 
+def read_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
 class BudgetCheckTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -75,6 +80,46 @@ class BudgetCheckTest(unittest.TestCase):
         res = self.run_check(current)
         self.assertEqual(res.returncode, 2)
         self.assertIn("不可比", res.stdout + res.stderr)
+
+    def test_carrier_mismatch_is_incomparable(self):
+        baseline = read_json(self.baseline)
+        baseline["environment"]["carrier"] = "data"
+        write_json(self.baseline, baseline)
+        current = self.metrics_with(1.0)
+        current["environment"]["carrier"] = "http"
+        res = self.run_check(current)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("carrier", res.stdout + res.stderr)
+
+    def test_same_carrier_and_wallpaper_pass(self):
+        baseline = read_json(self.baseline)
+        baseline["environment"]["carrier"] = "http"
+        baseline["environment"]["wallpaper"] = "none"
+        write_json(self.baseline, baseline)
+        current = self.metrics_with(1.0)
+        current["environment"]["carrier"] = "http"
+        current["environment"]["wallpaper"] = "none"
+        res = self.run_check(current)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("PASS", res.stdout)
+
+    def test_wallpaper_mismatch_is_incomparable(self):
+        baseline = read_json(self.baseline)
+        baseline["environment"]["wallpaper"] = "none"
+        write_json(self.baseline, baseline)
+        current = self.metrics_with(1.0)
+        current["environment"]["wallpaper"] = "wall.jpg"
+        res = self.run_check(current)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("wallpaper", res.stdout + res.stderr)
+
+    def test_old_baseline_without_carrier_still_compares(self):
+        # 旧 baseline 没有 carrier/wallpaper 字段时按「缺失即跳过」处理，保持兼容。
+        current = self.metrics_with(1.0)
+        current["environment"]["carrier"] = "http"
+        current["environment"]["wallpaper"] = "none"
+        res = self.run_check(current)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_missing_environment_field_is_incomparable(self):
         current = self.metrics_with(1.0)

@@ -86,9 +86,10 @@ perf-out/memory-<时间戳>/
 `webkit`、`screen`、`window`、`runner`、`commit`、`page`、`carrier`（floor 页载体
 data|http|none）、`wallpaper`（文件名|none）。只有这些字段全部一致的两次测量
 才允许互相比较；`check-memory-budget.py` 硬校验 `runner` / `display` / `build` /
-`webkit` 四项，不匹配时直接报「不可比」并退出 2，不产出假回归。其余字段
-（尤其 `carrier` / `wallpaper` / `page`）需要人眼确认——拿 data: 载体的 floor
-去比 http 载体的 floor-wallpaper 就是假回归。
+`webkit` / `carrier` / `wallpaper` 六项，不匹配时直接报「不可比」并退出 2，不产出
+假回归（旧 baseline 缺 `carrier` / `wallpaper` 时跳过这两项，保持兼容）。其余字段
+（尤其 `page`）需要人眼确认——拿 data: 载体的 floor 去比 http 载体的
+floor-wallpaper 就是假回归。
 
 - 参考机（真实桌面 + GPU + Mutter）：跑 soak，绝对值与 10 分钟斜率只在这里下结论。
 - CI（ubuntu-latest + Xvfb + 软件渲染）：跑 smoke，只做相对趋势。Xvfb 路径默认
@@ -133,11 +134,13 @@ Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时�
 - **带壁纸场景**：一张 1200×1893 的 JPEG 铺在 floor 页上，同载体（http）比无壁纸
   多的是个位数到十几 MB，量级就是那张图解码后的位图（1200×1893×4B ≈ 9 MB），落在
   `WebKitWebProcess` 里。所以「无壁纸基线」确实偏低，但壁纸不是主要成本。
-  真正要小心的是**载体**：同一张空白页从 `data:` URL 换成本地 http，`WebKitNetworkProcess`
-  的记账就多出 20 MB 上下，与壁纸成本同量级——所以壁纸的边际成本只能用
-  `LT_FLOOR_CARRIER=http` 的同载体 floor 做基线，`environment.carrier` 记载体，
-  跨载体一律不可比。两种成本都只体现在单个进程上，而总 PSS 的组间中位数会被环境
-  漂移（负载、页缓存）一起抬动十几 MB，判定收益优先看 `by_process` 的进程级增量。
+  真正要小心的是**载体**：同一张空白页从 `data:` URL 换成本地 http，
+  `WebKitNetworkProcess` 的记账会多出约 10–30 MB（高负载本机测得的观测区间，
+  参考机复测前只作量级参考；方向——http 更高、区间不重叠——是稳的，具体差值没定）。
+  所以壁纸的边际成本只能用 `LT_FLOOR_CARRIER=http` 的同载体 floor 做基线，
+  `environment.carrier` 记载体，跨载体一律不可比。两种成本都只体现在单个进程上，
+  而总 PSS 的组间中位数会被环境漂移（负载、页缓存）一起抬动十几 MB，判定收益优先看
+  `by_process` 的进程级增量。
 - **`backdrop-filter` 裁剪**：在参考机（GPU 合成）上去掉时钟玻璃、内容面板、
   顶栏/底栏的模糊，`timer_cpu_pct` 的变化都在测量噪声内。软件渲染（Xvfb）下它确实
   贵，但那是 CI 口径，不是参考机结论。

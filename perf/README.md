@@ -136,7 +136,8 @@ Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时�
   真正要小心的是**载体**：同一张空白页从 `data:` URL 换成本地 http，`WebKitNetworkProcess`
   的记账就多出 20 MB 上下，与壁纸成本同量级——所以壁纸的边际成本只能用
   `LT_FLOOR_CARRIER=http` 的同载体 floor 做基线，`environment.carrier` 记载体，
-  跨载体一律不可比。
+  跨载体一律不可比。两种成本都只体现在单个进程上，而总 PSS 的组间中位数会被环境
+  漂移（负载、页缓存）一起抬动十几 MB，判定收益优先看 `by_process` 的进程级增量。
 - **`backdrop-filter` 裁剪**：在参考机（GPU 合成）上去掉时钟玻璃、内容面板、
   顶栏/底栏的模糊，`timer_cpu_pct` 的变化都在测量噪声内。软件渲染（Xvfb）下它确实
   贵，但那是 CI 口径，不是参考机结论。

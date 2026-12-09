@@ -4,6 +4,7 @@ import {
   saveAudioPreferences,
   normalizeAudioPreferences,
   DEFAULT_AUDIO_PREFERENCES,
+  AudioEngine,
   type AudioPreferences,
 } from "../../utils/audio";
 
@@ -132,5 +133,54 @@ describe("audio", () => {
 
       expect(() => saveAudioPreferences(DEFAULT_AUDIO_PREFERENCES)).not.toThrow();
     });
+  });
+});
+
+describe("ensureAudioElements 惰性", () => {
+  type StubAudio = { src: string; loop: boolean; preload: string; currentTime: number };
+  const created: StubAudio[] = [];
+
+  const stubAudio = (): void => {
+    created.length = 0;
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src: string;
+        loop = false;
+        preload = "";
+        currentTime = 0;
+        constructor(src: string) {
+          created.push(this);
+          this.src = src;
+        }
+        play() {}
+        pause() {}
+      }
+    );
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("默认偏好(sound_tick=false)下 unlock 不应创建 tick 音频元素", () => {
+    stubAudio();
+    const engine = new AudioEngine();
+    void engine.unlock();
+    expect(created.some((u) => u.src.includes("clock"))).toBe(false);
+    expect(created.some((u) => u.src.includes("ding"))).toBe(true);
+  });
+
+  it("sound_tick=true 时创建 tick 元素，走 /audio/ 绝对路径且 preload 为 metadata", () => {
+    stubAudio();
+    const engine = new AudioEngine();
+    engine.setPreferences({ ...DEFAULT_AUDIO_PREFERENCES, sound_tick: true });
+    void engine.unlock();
+
+    const tick = created.find((u) => u.src.includes("clock"));
+    expect(tick?.src).toBe("/audio/clock.mp3");
+    expect(tick?.preload).toBe("metadata");
+    expect(tick?.loop).toBe(true);
+    expect(created.find((u) => u.src.includes("ding"))?.src).toBe("/audio/ding.mp3");
   });
 });

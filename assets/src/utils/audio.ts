@@ -1,5 +1,6 @@
-import tickSoundUrl from "../../audio/clock.mp3";
-import finishSoundUrl from "../../audio/ding.mp3";
+// 音频走 public 目录（Vite 原样拷贝，不内联进单文件产物），运行时按 URL 加载。
+const TICK_SOUND_URL = "/audio/clock.mp3";
+const FINISH_SOUND_URL = "/audio/ding.mp3";
 
 export interface AudioPreferences {
   sound_enabled: boolean;
@@ -57,7 +58,7 @@ export const saveAudioPreferences = (prefs: AudioPreferences): void => {
   }
 };
 
-class AudioEngine {
+export class AudioEngine {
   private tickAudio: HTMLAudioElement | null = null;
 
   private finishAudio: HTMLAudioElement | null = null;
@@ -72,7 +73,8 @@ class AudioEngine {
   }
 
   async unlock(): Promise<void> {
-    this.ensureAudioElements();
+    this.ensureTickAudio();
+    this.ensureFinishAudio();
     return Promise.resolve();
   }
 
@@ -81,7 +83,12 @@ class AudioEngine {
       return;
     }
 
-    this.playAudio(this.getTickAudio(), true);
+    const audio = this.ensureTickAudio();
+    if (!audio) {
+      return;
+    }
+
+    this.playAudio(audio, true);
   }
 
   stopTick(): void {
@@ -103,30 +110,41 @@ class AudioEngine {
       return;
     }
 
-    this.playAudio(this.getFinishAudio());
+    const audio = this.ensureFinishAudio();
+    if (!audio) {
+      return;
+    }
+
+    this.playAudio(audio);
   }
 
-  private ensureAudioElements(): void {
+  // 按偏好惰性创建：默认 sound_tick=false，启动时不该为它建元素、
+  // 更不该把 68 秒的滴答声预拉进内存。
+  private ensureTickAudio(): HTMLAudioElement | null {
+    if (!this.preferences.sound_enabled || !this.preferences.sound_tick) {
+      return null;
+    }
+
     if (!this.tickAudio) {
-      this.tickAudio = new Audio(tickSoundUrl);
+      this.tickAudio = new Audio(TICK_SOUND_URL);
       this.tickAudio.loop = true;
-      this.tickAudio.preload = "auto";
+      this.tickAudio.preload = "metadata";
+    }
+
+    return this.tickAudio;
+  }
+
+  private ensureFinishAudio(): HTMLAudioElement | null {
+    if (!this.preferences.sound_enabled || !this.preferences.sound_finish) {
+      return null;
     }
 
     if (!this.finishAudio) {
-      this.finishAudio = new Audio(finishSoundUrl);
-      this.finishAudio.preload = "auto";
+      this.finishAudio = new Audio(FINISH_SOUND_URL);
+      this.finishAudio.preload = "metadata";
     }
-  }
 
-  private getTickAudio(): HTMLAudioElement {
-    this.ensureAudioElements();
-    return this.tickAudio as HTMLAudioElement;
-  }
-
-  private getFinishAudio(): HTMLAudioElement {
-    this.ensureAudioElements();
-    return this.finishAudio as HTMLAudioElement;
+    return this.finishAudio;
   }
 
   private playAudio(audio: HTMLAudioElement, loop = false): void {

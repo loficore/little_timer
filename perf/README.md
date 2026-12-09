@@ -31,10 +31,10 @@ LT_FLOOR_CARRIER=http scripts/measure-webview-memory.sh --scenario floor \
     --display mutter --out perf-out/floor-http        # 同载体、无壁纸的对照
 
 # app 场景的页面 URL 可覆盖（--app-url，默认等于 embed 二进制的 defaultAppURL）。
-# 用来做归因实验：让前端加载带临时开关的 URL，例如把时钟数字冻住不每秒变化。
+# 只接受 http/https、只配 smoke|soak；归因实验就是靠它让页面加载带临时开关的 URL
+# （临时开关本身不进仓库，用完即回滚——仓库里没有可照抄的开关）。
 scripts/measure-webview-memory.sh --scenario smoke --display mutter \
-    --app-url 'http://127.0.0.1:8080/?runtime=webview&freezeClock=1' \
-    --out perf-out/freeze-clock
+    --app-url 'http://127.0.0.1:8080/?runtime=webview' --out perf-out/memory-smoke
 ```
 
 `floor` 场景的 `environment.page=floor`（应用场景是 `page=app`），`summary` 只有
@@ -46,9 +46,9 @@ scripts/measure-webview-memory.sh --scenario smoke --display mutter \
 需要时用 `--app-url URL` 覆盖（只接受 http/https，且只配 smoke|soak）。
 
 参考机口径是 mutter + `WEBKIT_DISABLE_DMABUF_RENDERER=1`。`webview-headless.sh` 只在
-Xvfb 路径自动设这个变量，mutter 路径要自己 export：不设时本机 2026-12-10 同场景实测
-`timer_cpu_pct` 约 21%（设了约 11%），而 idle 阶段 CPU 不变——这是渲染路径差异
-（GPU/dmabuf vs 共享内存），不是应用变重，两组数字不可混用。
+Xvfb 路径自动设这个变量，mutter 路径要自己 export：不设时本机同场景实测 `timer_cpu_pct`
+约为设了之后的两倍，而 idle 阶段 CPU 不变——这是渲染路径差异（GPU/dmabuf vs 共享内存），
+不是应用变重，两组数字不可混用。
 
 floor 页有两种载体，`environment.carrier` 记录实际用的那一种：
 
@@ -161,12 +161,13 @@ Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时�
 - **字体子集**：把两个 CJK woff2 压到原来的约十分之一，PSS 只省个位数 MB；未启用，
   仓库继续用完整字体（生僻字/字形回退风险也不值得为这点收益背）。
 - **计时态 CPU 归因（时钟数字重画 vs 每秒 JS）**：临时把时钟数字冻成固定 `"25:00"`
-  （前端临时开关 `?freezeClock=1`，测完回滚、不合并），同机同构建各测 3 次：
-  `timer_cpu_pct` 中位数 11.0% → 9.2%（11.0/10.9/12.9 → 9.5/9.2/9.1，两组区间不重叠），
-  降低的部分全在 `WebKitWebProcess`（7.0% → 5.1%），Go 侧的 `server-webview` 不动
-  （4.0% → 4.1%）；两组 idle CPU 同为 0.7%，PSS 差异（idle 已差约 9 MB）被环境漂移
-  淹没、不作判据。也就是说"每秒重画一遍大号数字"只占计时态 CPU 约六分之一，剩下约
-  9% 是每秒一次的状态更新与 JS 差分（`setInterval` 驱动的 Preact 重渲染 + SSE 状态推送；
-  冻结组里进度行仍在每秒更新，故 1.8 个百分点是时钟重画成本的下界）。
+  （页面侧临时开关 `?freezeClock=1`，测完回滚、不合并），同机同构建各测 3 次取中位数：
+  `timer_cpu_pct` 11.0% → 9.2%，两组取值区间不重叠；降幅全部落在 `WebKitWebProcess`
+  （7.0% → 5.1%），Go 侧的 `server-webview` 不动（4.0% → 4.1%）；两组 idle CPU 同为
+  0.7%，PSS 差异被环境漂移淹没、不作判据。也就是说：**下降集中在 `WebKitWebProcess`；
+  「每秒重画一遍大号数字」只占计时态 CPU 的一小部分（约六分之一），剩余部分本实验无法
+  精确拆分（含 SSE 状态推送、进度行每秒更新、合成成本等），不能整体记到 JS diff 账上。**
   **因此 CSS/绘制层面的省法确实到头了**（和上面 backdrop-filter / 发光 / 字体三条一致），
   要再降计时态 CPU 只能从每秒重渲染的数据流入手，不是继续改样式。
+  当时的跑法（历史用法，开关已回滚，照抄不会冻结任何东西）：
+  `scripts/measure-webview-memory.sh --scenario smoke --display mutter --app-url 'http://127.0.0.1:8080/?runtime=webview&freezeClock=1' --out perf-out/freeze-clock`

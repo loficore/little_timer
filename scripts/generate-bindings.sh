@@ -41,9 +41,16 @@ fi
 echo "=== Generating Wails bindings ==="
 cd "$PROJECT_ROOT/neo-src"
 
+# 生成器只做静态分析（go/packages + go/types），既不链接也不运行 GTK。可 wails3
+# CLI 自己的 linux 构建里 internal/operatingsystem 是 cgo 包，默认会去
+# `pkg-config gtk4 webkitgtk-6.0`；EL9 系默认没有这两套开发包（桌面构建走
+# webview_tags，也不需要它们），于是 `just apk` / `just bindings` 在第一步就
+# 因 pkg-config 失败。这里显式 CGO_ENABLED=0 只影响 CLI 自身的构建，不影响被
+# 分析的目标包（本机实测仍是 4 services / 28 methods）。
+
 if [ "$ANDROID_MODE" = "true" ]; then
     # Android 模式：使用 -tags=android 生成绑定
-    go run github.com/wailsapp/wails/v3/cmd/wails3@${BINDINGS_VERSION} generate bindings \
+    CGO_ENABLED=0 go run github.com/wailsapp/wails/v3/cmd/wails3@${BINDINGS_VERSION} generate bindings \
         -ts -clean \
         -f '-tags=android' \
         -d /tmp/wails-bindings \
@@ -53,7 +60,7 @@ else
     # 桌面模式：标准绑定。传 -tags=bindings 使代码生成
     # 能看到 wails_registration.go（受 //go:build bindings 门控），
     # 同时不把 wails gtk4/webkitgtk-6.0 cgo 依赖强加进普通构建。
-    go run github.com/wailsapp/wails/v3/cmd/wails3@${BINDINGS_VERSION} generate bindings \
+    CGO_ENABLED=0 go run github.com/wailsapp/wails/v3/cmd/wails3@${BINDINGS_VERSION} generate bindings \
         -ts -clean \
         -f '-tags=bindings' \
         -d /tmp/wails-bindings \

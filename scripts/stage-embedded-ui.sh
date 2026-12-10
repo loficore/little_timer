@@ -31,8 +31,9 @@ cp -a "$SRC/fonts" "$DST/fonts"
 # 上面已确认存在，这里无条件同步；旧残留先清掉。
 rm -rf "$DST/audio"
 cp -a "$SRC/audio" "$DST/audio"
-# i18n/*.toml 由 Vite 以 raw 方式内联进 index.html。仍保留可选的目录拷贝，
-# 方便将来改回运行时加载；源不存在时清掉上一轮的残留。
+# i18n/*.json 由 Vite 作为构建期资源内联进 index.html（2026-12 起不再有运行时
+# TOML 解析），dist/ 也不再产出 i18n 目录。这里只清掉上一轮的残留，
+# 不再做拷贝；将来若改回按语言懒加载，需要在这里加回来。
 rm -rf "$DST/i18n"
 if [ -d "$SRC/i18n" ]; then
     cp -a "$SRC/i18n" "$DST/i18n"

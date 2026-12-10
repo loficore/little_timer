@@ -13,9 +13,9 @@ beforeAll(() => {
       if (options?.eager) {
         // 返回空的 i18n 内容，避免加载真实文件
         if (pattern.includes('i18n')) {
-          result['../../i18n/zh.toml'] = '';
-          result['../../i18n/en.toml'] = '';
-          result['../../i18n/jp.toml'] = '';
+          result['../../i18n/zh.json'] = '';
+          result['../../i18n/en.json'] = '';
+          result['../../i18n/jp.json'] = '';
         }
         return result;
       }

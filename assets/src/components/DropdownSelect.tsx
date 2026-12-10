@@ -5,6 +5,7 @@
 
 import { useState, useRef, useEffect } from "preact/hooks";
 import type { FunctionalComponent } from "preact";
+import { memo } from "preact/compat";
 import { t } from "../utils/i18n";
 
 /**
@@ -36,7 +37,7 @@ interface DropdownSelectProps {
   centered?: boolean;
 }
 
-export const DropdownSelect: FunctionalComponent<DropdownSelectProps> = ({
+const DropdownSelectBase: FunctionalComponent<DropdownSelectProps> = ({
   value,
   options,
   onChange,
@@ -179,3 +180,44 @@ export const DropdownSelect: FunctionalComponent<DropdownSelectProps> = ({
     </div>
   );
 };
+
+/**
+ * memo 比较函数。
+ *
+ * options 几乎总是以内联字面量传入，父组件每次渲染都是新数组引用，
+ * 默认浅比较会让 memo 失效（父组件每秒重渲染 → 下拉框跟着重建）。
+ * 这里对 options 按 value/label 内容比较，其余 props 仍走浅比较：
+ * 选项内容或语言变化时依旧会正常重渲染。
+ */
+function arePropsEqual(prev: DropdownSelectProps, next: DropdownSelectProps): boolean {
+  if (
+    prev.value !== next.value ||
+    prev.onChange !== next.onChange ||
+    prev.disabled !== next.disabled ||
+    prev.minWidth !== next.minWidth ||
+    prev.dataTestId !== next.dataTestId ||
+    prev.optionDataTestId !== next.optionDataTestId ||
+    prev.centered !== next.centered
+  ) {
+    return false;
+  }
+
+  if (prev.options === next.options) {
+    return true;
+  }
+  if (prev.options.length !== next.options.length) {
+    return false;
+  }
+  return prev.options.every(
+    (option, index) =>
+      option.value === next.options[index].value &&
+      option.label === next.options[index].label
+  );
+}
+
+export const DropdownSelect: FunctionalComponent<DropdownSelectProps> = memo(
+  DropdownSelectBase,
+  arePropsEqual
+);
+
+DropdownSelect.displayName = "DropdownSelect";

@@ -171,3 +171,34 @@ Bootstrap 流程（换 runner 镜像、WebKit 大版本变化或首次接入时�
   要再降计时态 CPU 只能从每秒重渲染的数据流入手，不是继续改样式。
   当时的跑法（历史用法，开关已回滚，照抄不会冻结任何东西）：
   `scripts/measure-webview-memory.sh --scenario smoke --display mutter --app-url 'http://127.0.0.1:8080/?runtime=webview&freezeClock=1' --out perf-out/freeze-clock`
+
+### 2026-12 资源优化轮（12 个任务）的结论
+
+同一套秤量出来的、本轮已经做完并留下证据的方向。字节数都是产物文件的实际大小
+（可复算），不是抽样估计。
+
+- **首屏产物 4,281,660 B → 669,327 B（−84.4%）**，门槛「≤1.5 MB」达成。
+  构成：音频 base64 → 外置 embed 资源（−68.9%，最大单项）；删 apexcharts（−622,082 B）；
+  删 toml 运行时（−37,378 B）；删 SSE 前端死代码（−2,286 B）。
+  产物仍然是 singlefile，拆 chunk 没有做（见下一条）。
+- **图表库收敛到 chart.js 一套**：apexcharts（621 kB min）已从依赖、lock、`node_modules`
+  与产物中彻底移除，饼图迁到 chart.js `doughnut`（207 kB min）。饼图视觉差异已逐张人工
+  复核（dark/light × desktop/390）。**不要**再把第二个图表库引进来。
+- **i18n 去掉运行时 TOML 解析**：三份 TOML 换成构建期 JSON。收益 −37,378 B，未达
+  计划里「≥100 kB」的门槛——那是计划对 toml 解析器体积的错误估计（实际入包约 35.5 kB
+  min）。改动仍然保留：删掉的是启动期解析与一个运行时依赖，不是纯体积收益。
+  `validate:i18n` 的 348 键覆盖已由 `lint:i18n`（读 JSON）+ CI 接手。
+- **`/api/tasks` 子任务 N+1 消除**：批量查询后 limit=100 时 101 → 2 次 SQL（limit=1000
+  时 1001 → 3），100 个任务实测中位 11.27 ms → 5.33 ms；批内 900 分批阈值是为兼容老驱动
+  的 999 变量上限，当前驱动（32766）下不会被数据逼出来。
+- **壁纸相关两项是结构性/防御性收益，harness 量不到 MB**：上传上限长边 2560 → 1920
+  （既有 1200×1893 壁纸不受影响，只约束新上传的最坏情况 ≤14.7 MB 解码面）；
+  新增 `/api/wallpapers/:id/thumb` 让画廊格子不再解码原图。**不要**把这些记成 PSS 收益。
+- **SQLite 开 WAL + 还原前清 sidecar 是正确性修复**：DSN `_journal_mode=WAL` +
+  `_foreign_keys=on` + `_busy_timeout`，池 4/4；`swapDatabase` 在 rename 前删 `-wal`/`-shm`。
+  它的价值是消除还原时旧 WAL 回放的损坏风险，与内存/CPU 无关。
+- **前端每秒 diff 收敛**（TimerClock 叶组件 memo、SevenSegment 键修复、DropdownSelect
+  比较函数）：结构改进，VRT 像素差异集与改前逐条相同，没有独立的 CPU 数字。
+- **CSS / 渲染层优化到此为止，不再投入**：本轮再次确认（backdrop-filter、七段管发光、
+  字体子集、时钟数字重画四条同向），剩余的计时态 CPU 在每秒数据流与合成成本上，
+  不在样式上；下一步若要动，只能从每秒重渲染的数据流入手。

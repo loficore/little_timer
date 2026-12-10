@@ -79,3 +79,21 @@ CI 覆盖不到的分支（CI runner 自带 WebView2，且不会真的验证「�
 - [ ] 首次双击未签名的 `little-timer-<版本>-windows-x86_64-setup.exe` 会触发
       SmartScreen 警告，这是预期（本期不签名，见 spec §6）；「更多信息 → 仍要运行」
       后应能正常安装。
+
+## 8. 存储层 DSN（`file:` URI + WAL）—— 2026-12 DSN 改造后必验
+
+存储层现在用 `file:<path>?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000`
+打开数据库（`neo-src/internal/storage/sqlite.go`）。CI 的 Windows 任务只跑
+`./internal/keystore/`，且 backend 的 Windows 门禁是 `CGO_ENABLED=0`（不编 sqlite
+驱动），所以**这条路径在 Windows 上零自动化覆盖**，只能靠本节手工验：
+
+- [ ] 全新安装首次启动：能建库并迁移到当前 schema（任务列表、统计页可用），
+      日志里没有 `storage.open` 失败或 `unable to open database file`。
+- [ ] 正常退出后，程序数据目录下出现 `little-timer.db-wal` / `-shm`
+      （WAL 生效）；再启动能正常读到退出前的数据。
+- [ ] 备份 → 改一条任务 → 还原：数据回到备份点，`integrity_check` 无报错，
+      且还原后**不残留旧的 `-wal`/`-shm`**（还原逻辑在 rename 前删除 sidecar）。
+- [ ] 还原失败路径：让备份文件不可读后再点还原，应用应给出错误、原库仍能打开；
+      界面提示需要重启应用后才继续使用。
+- [ ] 路径含中文或空格的用户目录（如 `C:\Users\张三\AppData\...`）也能正常打开
+      （DSN 是 URI，`%HH` 解码之外的字符必须原样可用）。

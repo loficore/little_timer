@@ -15,7 +15,6 @@ import { TimerConfig as TimerConfigComponent } from "./components/TimerConfig";
 import type { TimerConfigData } from "./components/TimerConfig";
 import { TimerClock } from "./components/TimerClock";
 import type { TimeDisplayStyle } from "./components/TimerClock";
-import { useSSE } from "./hooks/useSSE";
 import { useFinishTransition } from "./hooks/useFinishTransition";
 import { useTimer } from "./hooks/useTimer";
 import type { TimerMode } from "./hooks/useTimer";
@@ -56,7 +55,6 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
     const autoRecordTriggeredRef = useRef(false);
     const apiClientRef = useRef(getAPIClient());
     const previousFinishedRef = useRef(false);
-    const initialDataLoadedRef = useRef(false);
     const timerDisplayRef = useRef<HTMLDivElement | null>(null);
     const finishFlashTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -79,8 +77,8 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
         finish,
     } = useTimer({ active });
 
-    const { isConnected: sseConnected, lastState } = useSSE();
-    const { displayValue: transitionDisplayValue, isTransitioning, startTransition } = useFinishTransition(lastState);
+    // 服务端权威时钟同步另立需求：目前没有可用的实时状态源，传 null。
+    const { displayValue: transitionDisplayValue, isTransitioning, startTransition } = useFinishTransition(null);
 
     useEffect(() => {
         const handleSettingChange = (e: Event) => {
@@ -119,14 +117,6 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
             void loadData();
         }
     }, [showHabitPicker]);
-
-    // 当 SSE 连接成功且初始数据还未加载时，重新尝试加载数据
-    useEffect(() => {
-        if (sseConnected && !initialDataLoadedRef.current) {
-            console.log('SSE 连接成功，重新加载数据...');
-            void loadData();
-        }
-    }, [sseConnected]);
 
     useEffect(() => {
         const latest = loadAudioPreferences();
@@ -205,7 +195,6 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
                 setHabitSets(Array.isArray(sets) ? sets : []);
                 const allHabits = await client.getHabits();
                 setHabits(Array.isArray(allHabits) ? allHabits : []);
-                initialDataLoadedRef.current = true;
                 return true;
             } catch (e: any) {
                 retryCount++;
@@ -318,7 +307,7 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
                 void loadHabitDetail(selectedHabitId);
             }
             const localTime = timerConfig.mode === "stopwatch" ? elapsedSeconds : remainingSeconds;
-            const authoritativeTime = lastState?.time ?? localTime;
+            const authoritativeTime = localTime;
             startTransition(localTime, authoritativeTime);
         } catch (e) {
             logError(`结束计时失败: ${e}`);

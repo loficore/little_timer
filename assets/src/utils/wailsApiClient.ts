@@ -86,7 +86,7 @@ async function _loadBindings() {
  * `capabilities` 隐藏，方法存在只为让两条 transport 共享同一契约。
  */
 export class WailsAPIClient implements PlatformApi {
-  // 暴露给 useSSE（其访问 apiClient.baseUrl）—— Android 上不启用 SSE
+  // PlatformApi 契约字段（旁路连接用的 API 基础 URL）—— Android 上不启用 HTTP transport
   baseUrl = "";
 
   private authToken: string | null = null;

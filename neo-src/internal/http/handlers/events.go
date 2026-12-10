@@ -7,10 +7,11 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
+
+	"little-timer/internal/log"
 
 	"github.com/gin-gonic/gin"
 )
@@ -112,6 +113,13 @@ func FrontendLog(c *gin.Context) {
 	if entry.Level == "" {
 		entry.Level = "info"
 	}
-	log.Printf("[frontend:%s][%s] %s: %s", entry.Category, entry.Runtime, strings.ToUpper(entry.Level), entry.Message)
+	// 前端日志进项目 logger（轮转日志文件），不再走裸 stderr。
+	// error 级别用 log.Error 保留文件里的严重度；其余用 log.Info。
+	// 原始 level 仍作为字段保留（已统一大写）。
+	if strings.EqualFold(entry.Level, "error") {
+		log.Error("frontend.log", "category", entry.Category, "runtime", entry.Runtime, "level", strings.ToUpper(entry.Level), "message", entry.Message)
+	} else {
+		log.Info("frontend.log", "category", entry.Category, "runtime", entry.Runtime, "level", strings.ToUpper(entry.Level), "message", entry.Message)
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }

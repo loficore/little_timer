@@ -3,15 +3,19 @@ package timer
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"little-timer/internal/domain"
 	"little-timer/internal/storage"
 )
 
 // startClockWithElapsed 让时钟处于运行态且已走过 elapsedSeconds 秒。
+//
+// Update() 改为返回快照后，测试不能再通过它改写内部状态。这里让真实时钟
+// 走完 elapsedSeconds 秒；相关断言都是 >= 关系，不依赖精确到毫秒。
 func startClockWithElapsed(rt *fakeRuntime, elapsedSeconds int64) {
 	rt.clock.HandleEvent(domain.UserStartTimerEvent{})
-	rt.clock.Update().Stopwatch.StartTimeMs = domain.NowMs() - elapsedSeconds*1000
+	time.Sleep(time.Duration(elapsedSeconds) * time.Second)
 }
 
 func TestFinish_SuccessWritesDailySession(t *testing.T) {

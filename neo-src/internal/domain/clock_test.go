@@ -604,3 +604,23 @@ func TestRunReadsFromEventChannel(t *testing.T) {
 		t.Fatalf("channel-driven ticks: got ElapsedMs=%d, want 200", got)
 	}
 }
+
+// TestUpdate_ReturnsSnapshotNotInternalState 保证 Update() 交给调用方的是
+// 一份快照，而不是内部状态本身 —— 否则 HTTP 层与计时 goroutine 会并发
+// 读写同一份 ClockState（数据竞态）。
+func TestUpdate_ReturnsSnapshotNotInternalState(t *testing.T) {
+	m := NewClockManager(ClockTaskConfig{
+		Countdown: CountdownConfig{DurationSeconds: 25 * Minute},
+		Stopwatch: StopwatchConfig{MaxSeconds: 24 * Hour},
+	})
+	defer m.Deinit()
+
+	s := m.Update()
+	if s.Countdown == nil {
+		t.Fatal("expected non-nil countdown state")
+	}
+	s.Countdown.RemainingMs = 999 // 改快照
+	if m.Update().Countdown.RemainingMs == 999 {
+		t.Fatal("Update 把内部状态交给了调用方（数据竞态）")
+	}
+}

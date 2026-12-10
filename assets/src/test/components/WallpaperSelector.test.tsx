@@ -298,7 +298,7 @@ describe("WallpaperSelector", () => {
     expect(screen.queryByTestId("selector-preview-img")).toBeNull();
   });
 
-  it("本地壁纸的预览与格子都使用服务端缩略图，格子带懒加载", async () => {
+  it("本地壁纸的预览用原图、格子用服务端缩略图，格子带懒加载", async () => {
     mockListWallpapers.mockResolvedValue([{ name: "a.png" }]);
 
     const { container } = render(
@@ -308,15 +308,17 @@ describe("WallpaperSelector", () => {
       />
     );
 
+    // 预览是通栏 h-20，缩略图（短边上限 512）覆盖不住它的宽度，
+    // 所以预览保持原图；只有网格格子走缩略图。
     const preview = screen.getByTestId("selector-preview-img") as HTMLImageElement;
-    expect(preview.getAttribute("src")).toBe("/api/wallpapers/a.png/thumb?size=256");
+    expect(preview.getAttribute("src")).toBe("/api/wallpapers/a.png");
 
     const grid = await waitFor(() => {
       const img = container.querySelector('img[alt="a.png"]') as HTMLImageElement;
       expect(img).toBeTruthy();
       return img;
     });
-    expect(grid.getAttribute("src")).toBe("/api/wallpapers/a.png/thumb?size=256");
+    expect(grid.getAttribute("src")).toBe("/api/wallpapers/a.png/thumb?size=288");
     expect(grid.getAttribute("loading")).toBe("lazy");
     expect(grid.getAttribute("decoding")).toBe("async");
   });

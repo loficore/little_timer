@@ -9,6 +9,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -159,6 +161,40 @@ func TestAllRoutesRegistered(t *testing.T) {
 		if !routeExists(r, rt.method, rt.path) {
 			t.Errorf("route not registered: %s %s", rt.method, rt.path)
 		}
+	}
+}
+
+// TestWallpaperThumbRouteRegistered 在**真实 router** 上验证
+// GET /api/wallpapers/:id/thumb 已注册。
+//
+// routeExists 以"非 404"判存在，而 thumb 对不存在的文件本来就回 404，
+// 所以这里往 <db_dir>/wallpapers/ 放一张真实 PNG，让成功路径回 200 ——
+// 把 router.go 里那行注册摘掉，这条断言必须变红。
+func TestWallpaperThumbRouteRegistered(t *testing.T) {
+	r, a := newRealTestRouter(t)
+
+	dir := filepath.Join(filepath.Dir(a.DBPath), "wallpapers")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir wallpapers: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 30))); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "smoke.png"), buf.Bytes(), 0o600); err != nil {
+		t.Fatalf("write wallpaper: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/smoke.png/thumb", nil))
+	if w.Code == http.StatusNotFound {
+		t.Fatalf("GET /api/wallpapers/:id/thumb 未注册（404）；注册被摘掉时这条必须变红（body %s）", w.Body.String())
+	}
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200 (body %s)", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("Content-Type = %q, want image/jpeg", ct)
 	}
 }
 

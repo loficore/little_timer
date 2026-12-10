@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/image/bmp"
 
 	"little-timer/internal/domain"
 	"little-timer/internal/http/app"
@@ -600,8 +601,9 @@ func newWallpaperThumbRouter(a *app.App) *gin.Engine {
 	return r
 }
 
-// TestWallpaperThumb_ReturnsSmallJPEG 验证默认请求把 1200×900 原图
-// 缩成 256×192 的 JPEG，并带上与 WallpaperServe 一致的缓存头。
+// TestWallpaperThumb_ReturnsSmallJPEG 验证默认请求把 1200×900 横图
+// 缩成"短边 = 256"的 JPEG（cover 语义：341×256），并带上与
+// WallpaperServe 一致的缓存头。
 func TestWallpaperThumb_ReturnsSmallJPEG(t *testing.T) {
 	a, wallpaperDir := newWallpaperTestApp(t)
 	name := createTestWallpaper(t, wallpaperDir, "thumbtest.png", createTestPNG(t, 1200, 900))
@@ -626,16 +628,47 @@ func TestWallpaperThumb_ReturnsSmallJPEG(t *testing.T) {
 	if format != "jpeg" {
 		t.Errorf("decoded format = %q, want jpeg", format)
 	}
-	if cfg.Width > 512 {
-		t.Fatalf("width = %d, want <= 512", cfg.Width)
-	}
-	// 默认 size=256，长边 1200 → 256；等比缩放后高 192。
-	if cfg.Width != 256 || cfg.Height != 192 {
-		t.Errorf("dimensions = %d×%d, want 256×192", cfg.Width, cfg.Height)
+	// 默认 size=256 是"覆盖 256×256 方框"：短边（高）= 256，长边按比例
+	// 1200/900 → 341。
+	if cfg.Width != 341 || cfg.Height != 256 {
+		t.Errorf("dimensions = %d×%d, want 341×256", cfg.Width, cfg.Height)
 	}
 }
 
-// TestWallpaperThumb_SizeClamped 验证 size 越界按边界截断。
+// TestWallpaperThumb_PortraitCoversWidth 是 I1 的回归测试：竖构图壁纸在
+// `object-cover` 格子里被放大的方向是宽度，所以缩略图的**短边（宽度）**
+// 必须达到 size —— 1200×1893 在默认 size=256 下应是 256×404，而不是旧
+// 长边语义的 162×256（后者会被格子放大 2 倍以上）。
+func TestWallpaperThumb_PortraitCoversWidth(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+	name := createTestWallpaper(t, wallpaperDir, "portrait.png", createTestPNG(t, 1200, 1893))
+	r := newWallpaperThumbRouter(a)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode thumbnail: %v", err)
+	}
+	if cfg.Width != 256 {
+		t.Errorf("width = %d, want 256 (短边必须等于 size)", cfg.Width)
+	}
+	// 1893/1200*256 ≈ 403.8 → 404（四舍五入）。
+	if cfg.Height < 400 || cfg.Height > 406 {
+		t.Errorf("height = %d, want ≈404", cfg.Height)
+	}
+	// 输出面积必须留在 ~1 MP 量级内。
+	if area := cfg.Width * cfg.Height; area > 1_000_000 {
+		t.Errorf("thumbnail area = %d px, want <= 1 MP", area)
+	}
+}
+
+// TestWallpaperThumb_SizeClamped 验证 size 越界（含 int64 溢出）按边界截断。
+// 1200×900 横图的短边是高度，所以断言 height == want。
 func TestWallpaperThumb_SizeClamped(t *testing.T) {
 	a, wallpaperDir := newWallpaperTestApp(t)
 	name := createTestWallpaper(t, wallpaperDir, "clamp.png", createTestPNG(t, 1200, 900))
@@ -648,6 +681,9 @@ func TestWallpaperThumb_SizeClamped(t *testing.T) {
 		{"?size=9999", 512},
 		{"?size=1", 32},
 		{"?size=64", 64},
+		// Atoi 时代的溢出输入：现在必须按边界截断而不是 400。
+		{"?size=99999999999999999999", 512},
+		{"?size=-99999999999999999999", 32},
 	}
 	for _, tc := range cases {
 		w := httptest.NewRecorder()
@@ -659,8 +695,8 @@ func TestWallpaperThumb_SizeClamped(t *testing.T) {
 		if err != nil {
 			t.Fatalf("size %q: decode: %v", tc.query, err)
 		}
-		if cfg.Width != tc.want {
-			t.Errorf("size %q: width = %d, want %d", tc.query, cfg.Width, tc.want)
+		if cfg.Height != tc.want {
+			t.Errorf("size %q: height = %d, want %d", tc.query, cfg.Height, tc.want)
 		}
 	}
 }
@@ -714,60 +750,47 @@ func TestWallpaperThumb_NotFound(t *testing.T) {
 	}
 }
 
-// TestWallpaperThumb_PassthroughFormats 验证直通格式不会 panic：
-// GIF 可解码 → 输出 JPEG 缩略图；SVG / BMP 无法解码 → 回退原图字节。
+// TestWallpaperThumb_PassthroughFormats 验证**直通格式**（上传管线原样
+// 落盘、handler 包里没有对应解码器）返回原图字节 + 原始 MIME：真 GIF、
+// 真 SVG、真 BMP。注意这测的是"直通"，不是"损坏"——损坏的 jpg/png/webp
+// 走 TestWallpaperThumb_CorruptDecodableFormats 的 404 分支。
 func TestWallpaperThumb_PassthroughFormats(t *testing.T) {
 	a, wallpaperDir := newWallpaperTestApp(t)
 
-	// GIF：标准库可解码 → 缩略图。
+	// GIF：300×300 合法 GIF。
 	var gifBuf bytes.Buffer
 	if err := gif.Encode(&gifBuf, image.NewRGBA(image.Rect(0, 0, 300, 300)), nil); err != nil {
 		t.Fatalf("encode gif: %v", err)
 	}
-	gifName := createTestWallpaper(t, wallpaperDir, "anim.gif", gifBuf.Bytes())
+	gifData := gifBuf.Bytes()
+	gifName := createTestWallpaper(t, wallpaperDir, "anim.gif", gifData)
 
-	// SVG / BMP：解码器缺失 → 原图字节直通。
+	// SVG：合法 svg 文本（本就不是位图，没有解码器）。
 	svgData := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>`)
 	svgName := createTestWallpaper(t, wallpaperDir, "vector.svg", svgData)
-	bmpData := []byte("BM not really a bitmap")
+
+	// BMP：合法 24-bit 位图（handler 包没有注册 bmp 解码器）。
+	var bmpBuf bytes.Buffer
+	if err := bmp.Encode(&bmpBuf, image.NewRGBA(image.Rect(0, 0, 4, 3))); err != nil {
+		t.Fatalf("encode bmp: %v", err)
+	}
+	bmpData := bmpBuf.Bytes()
 	bmpName := createTestWallpaper(t, wallpaperDir, "bitmap.bmp", bmpData)
 
 	r := newWallpaperThumbRouter(a)
-
-	get := func(t *testing.T, name string) *httptest.ResponseRecorder {
-		t.Helper()
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb", nil))
-		return w
-	}
-
-	t.Run("gif", func(t *testing.T) {
-		w := get(t, gifName)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
-		}
-		if ct := w.Header().Get("Content-Type"); ct != "image/jpeg" {
-			t.Errorf("Content-Type = %q, want image/jpeg", ct)
-		}
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
-		if err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		if cfg.Width != 256 || cfg.Height != 256 {
-			t.Errorf("dimensions = %d×%d, want 256×256", cfg.Width, cfg.Height)
-		}
-	})
 
 	for _, tc := range []struct {
 		name string
 		data []byte
 		mime string
 	}{
+		{gifName, gifData, "image/gif"},
 		{svgName, svgData, "image/svg+xml"},
 		{bmpName, bmpData, "image/bmp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := get(t, tc.name)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+tc.name+"/thumb", nil))
 			if w.Code != http.StatusOK {
 				t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
 			}
@@ -781,6 +804,109 @@ func TestWallpaperThumb_PassthroughFormats(t *testing.T) {
 				t.Errorf("Cache-Control = %q, want public, max-age=86400", cc)
 			}
 		})
+	}
+}
+
+// TestWallpaperThumb_CorruptDecodableFormats 验证损坏 / 截断的 jpg / png /
+// webp 不再被当成"直通格式"返回 200 + 原图字节 + 24h 缓存，而是 404 且
+// 不设长缓存。
+func TestWallpaperThumb_CorruptDecodableFormats(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+
+	// 截断的 PNG：IHDR 完好（DecodeConfig 能读出尺寸），IDAT 缺失
+	// （Decode 失败）—— 模拟"文件被截断"。
+	fullPNG := createTestPNG(t, 64, 64)
+	if len(fullPNG) < 80 {
+		t.Fatalf("test PNG unexpectedly small: %d bytes", len(fullPNG))
+	}
+	truncatedPNG := fullPNG[:80]
+
+	r := newWallpaperThumbRouter(a)
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"broken.jpg", []byte("not really a jpeg")},
+		{"broken.png", []byte("not really a png")},
+		{"broken.webp", []byte("not really a webp")},
+		{"broken.gif", []byte("GIF89a\000\000\000\000\000\000")},
+		{"truncated.png", truncatedPNG},
+	} {
+		name := createTestWallpaper(t, wallpaperDir, tc.name, tc.data)
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb", nil))
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("code = %d, want 404 (body %s)", w.Code, w.Body.String())
+			}
+			if cc := w.Header().Get("Cache-Control"); strings.Contains(cc, "max-age=86400") {
+				t.Errorf("Cache-Control = %q, want no long cache for a corrupt file", cc)
+			}
+		})
+	}
+}
+
+// TestWallpaperThumb_DimensionsTooLarge 验证标注尺寸 >12000px 的原图返回
+// 413（与上传管线一致），不做整图解码。
+func TestWallpaperThumb_DimensionsTooLarge(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+	name := createTestWallpaper(t, wallpaperDir, "huge.png", createTestPNG(t, 12001, 1))
+	r := newWallpaperThumbRouter(a)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb", nil))
+
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("code = %d, want 413 (body %s)", w.Code, w.Body.String())
+	}
+}
+
+// TestWallpaperThumb_SmallImageNotUpscaled 验证小于 size 的图保持原尺寸
+// （只缩不放），即使请求了更大的 size。
+func TestWallpaperThumb_SmallImageNotUpscaled(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+	name := createTestWallpaper(t, wallpaperDir, "tiny.png", createTestPNG(t, 100, 80))
+	r := newWallpaperThumbRouter(a)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb?size=512", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode thumbnail: %v", err)
+	}
+	if cfg.Width != 100 || cfg.Height != 80 {
+		t.Errorf("dimensions = %d×%d, want 100×80 (小图不放大)", cfg.Width, cfg.Height)
+	}
+}
+
+// TestWallpaperThumb_LongEdgeCap 验证极端全景图的长边被 4×size 封顶，
+// 输出面积不会随长宽比无限膨胀。
+func TestWallpaperThumb_LongEdgeCap(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+	// 2400×100：短边 100 < size 256，但长边 2400 > 4×256 = 1024。
+	name := createTestWallpaper(t, wallpaperDir, "pano.png", createTestPNG(t, 2400, 100))
+	r := newWallpaperThumbRouter(a)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode thumbnail: %v", err)
+	}
+	if cfg.Width != 1024 {
+		t.Errorf("width = %d, want 1024 (4×size cap)", cfg.Width)
+	}
+	if cfg.Width*cfg.Height > 1_000_000 {
+		t.Errorf("area = %d px, want <= 1 MP", cfg.Width*cfg.Height)
 	}
 }
 

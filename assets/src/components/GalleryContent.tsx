@@ -1,7 +1,7 @@
 /**
  * 壁纸图库内容（不含 Header）
  * 独立的图库管理：列表 / 缩略图 / 上传 / 删除确认（带引用数提示）
- * 网格格子加载服务端缩略图（默认长边 256px），不在此处解码原图
+ * 网格格子加载服务端缩略图（覆盖语义，短边 512px），不在此处解码原图
  */
 
 import { useState, useEffect } from "preact/hooks";
@@ -127,7 +127,10 @@ export const GalleryContent: FunctionalComponent = () => {
               data-testid={`gallery-item-${item.name}`}
             >
               <img
-                src={wallpaperThumbUrl(item.name)}
+                // h-24（96 CSS px）格子：移动 390 视口两列约 173 CSS px 宽 →
+                // 346 device px（DPR 2），lg 四列约 239 CSS px → 478 device px。
+                // 服务端 size = 短边目标，512 覆盖两者。
+                src={wallpaperThumbUrl(item.name, 512)}
                 alt={item.name}
                 className="w-full h-24 object-cover"
                 loading="lazy"

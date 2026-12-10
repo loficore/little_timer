@@ -23,8 +23,7 @@
     "@heroicons/react": "^2.2.0",
     "chart.js": "^4.5.1",
     "daisyui": "^5.5.19",
-    "preact": "^10.28.2",
-    "toml": "^4.1.1"
+    "preact": "^10.28.2"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

@@ -2,20 +2,15 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
-
-const assetsNodeModules = path.join(import.meta.dirname, "..", "assets", "node_modules");
-const require = createRequire(path.join(assetsNodeModules, "validate-i18n.js"));
-const toml = require("toml");
 
 const I18N_DIR = path.join(import.meta.dirname, "..", "assets", "i18n");
 const LANGUAGES = [
-  { code: "ZH", filename: "zh.toml", name: "Chinese" },
-  { code: "EN", filename: "en.toml", name: "English" },
-  { code: "JP", filename: "jp.toml", name: "Japanese" },
+  { code: "ZH", filename: "zh.json", name: "Chinese" },
+  { code: "EN", filename: "en.json", name: "English" },
+  { code: "JP", filename: "jp.json", name: "Japanese" },
 ];
 
-function flattenTOML(data, prefix = "") {
+function flattenMessages(data, prefix = "") {
   const result = {};
 
   for (const [key, value] of Object.entries(data)) {
@@ -32,7 +27,7 @@ function flattenTOML(data, prefix = "") {
           result[leafKey] = String(subValue);
         }
       } else {
-        Object.assign(result, flattenTOML(value, fullKey));
+        Object.assign(result, flattenMessages(value, fullKey));
       }
     }
   }
@@ -40,11 +35,11 @@ function flattenTOML(data, prefix = "") {
   return result;
 }
 
-function parseTOMLFile(filepath) {
+function parseI18nFile(filepath) {
   try {
     const content = fs.readFileSync(filepath, "utf-8");
-    const parsed = toml.parse(content);
-    const keys = flattenTOML(parsed);
+    const parsed = JSON.parse(content);
+    const keys = flattenMessages(parsed);
     return { keys, raw: parsed };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -68,16 +63,16 @@ function findTrueDuplicates(keys) {
 }
 
 function main() {
-  console.log("Validating i18n TOML files...\n");
+  console.log("Validating i18n JSON files...\n");
 
   const results = [];
 
   for (const { code, filename, name } of LANGUAGES) {
     const filepath = path.join(I18N_DIR, filename);
-    const parsed = parseTOMLFile(filepath);
+    const parsed = parseI18nFile(filepath);
 
     if (!parsed) {
-      console.error(`❌ ${name} (${code}): Failed to parse TOML`);
+      console.error(`❌ ${name} (${code}): Failed to parse JSON`);
       process.exit(1);
     }
 

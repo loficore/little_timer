@@ -20,9 +20,6 @@ importers:
       preact:
         specifier: ^10.28.2
         version: 10.29.7
-      toml:
-        specifier: ^4.1.1
-        version: 4.3.0
     devDependencies:
       '@eslint/js':
         specifier: ^9.39.1
@@ -2182,10 +2179,6 @@ packages:
 
   to-valid-identifier@1.0.0:
     resolution: {integrity: sha512-41wJyvKep3yT2tyPqX/4blcfybknGB4D+oETKLs7Q76UiPqRpUJK3hr1nxelyYO0PHKVzJwlu0aCeEAsGI6rpw==}
-    engines: {node: '>=20'}
-
-  toml@4.3.0:
-    resolution: {integrity: sha512-lVb8X9BsPVuH0M4BKeS91tXAmJvCjQ5UIyAbQFaxkKGyUFK2RPkhwaFSQH8vbpl1d23eu/IBH+dwVMHWaq9A5A==}
     engines: {node: '>=20'}
 
   totalist@3.0.1:
@@ -4454,8 +4447,6 @@ snapshots:
     dependencies:
       '@sindresorhus/base62': 1.0.0
       reserved-identifiers: 1.2.0
-
-  toml@4.3.0: {}
 
   totalist@3.0.1: {}
 

@@ -67,6 +67,20 @@ export function resolveWallpaperUrl(value: string): string {
 }
 
 /**
+ * 生成本地壁纸的缩略图 URL。
+ *
+ * 画廊 / 选择器 / 弹窗里的格子只画 64–96px，直接加载原图会让 WebKit
+ * 为每张壁纸解码整张图并常驻内存；改走服务端缩略图（默认长边 256）。
+ * 背景（“设为壁纸”写入 html.style.backgroundImage）仍用 resolveWallpaperUrl 原图。
+ *
+ * @param name 壁纸文件名（形如 `<uuid32>.<ext>`）
+ * @param size 缩略图长边像素，默认 256（服务端合法范围 32–512）
+ */
+export function wallpaperThumbUrl(name: string, size = 256): string {
+    return `/api/wallpapers/${name}/thumb?size=${size}`;
+}
+
+/**
  * 校验壁纸 URL 是否安全
  * @param url 壁纸 URL
  * @returns 是否允许

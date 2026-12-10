@@ -297,4 +297,39 @@ describe("WallpaperSelector", () => {
     expect(screen.getByTestId("selector-preview-fallback")).toBeTruthy();
     expect(screen.queryByTestId("selector-preview-img")).toBeNull();
   });
+
+  it("本地壁纸的预览与格子都使用服务端缩略图，格子带懒加载", async () => {
+    mockListWallpapers.mockResolvedValue([{ name: "a.png" }]);
+
+    const { container } = render(
+      <WallpaperSelector
+        value="local:a.png"
+        onChange={mockOnChange}
+      />
+    );
+
+    const preview = screen.getByTestId("selector-preview-img") as HTMLImageElement;
+    expect(preview.getAttribute("src")).toBe("/api/wallpapers/a.png/thumb?size=256");
+
+    const grid = await waitFor(() => {
+      const img = container.querySelector('img[alt="a.png"]') as HTMLImageElement;
+      expect(img).toBeTruthy();
+      return img;
+    });
+    expect(grid.getAttribute("src")).toBe("/api/wallpapers/a.png/thumb?size=256");
+    expect(grid.getAttribute("loading")).toBe("lazy");
+    expect(grid.getAttribute("decoding")).toBe("async");
+  });
+
+  it("远程壁纸的预览仍然使用原图 URL", () => {
+    render(
+      <WallpaperSelector
+        value="https://example.com/a.jpg"
+        onChange={mockOnChange}
+      />
+    );
+
+    const preview = screen.getByTestId("selector-preview-img") as HTMLImageElement;
+    expect(preview.getAttribute("src")).toBe("https://example.com/a.jpg");
+  });
 });

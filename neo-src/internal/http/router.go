@@ -234,6 +234,7 @@ func registerWallpapers(g *gin.RouterGroup) {
 	wg.POST("", handlers.WallpaperUpload)
 	wg.GET("", handlers.WallpaperList)
 	wg.GET("/:id", handlers.WallpaperServe)
+	wg.GET("/:id/thumb", handlers.WallpaperThumb)
 	wg.DELETE("/:id", handlers.WallpaperDelete)
 }
 

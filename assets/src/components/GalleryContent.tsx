@@ -1,13 +1,14 @@
 /**
  * 壁纸图库内容（不含 Header）
  * 独立的图库管理：列表 / 缩略图 / 上传 / 删除确认（带引用数提示）
- * 图片已由后端压缩（≤2560px），直接使用原图预览，不做缩略图管线
+ * 网格格子加载服务端缩略图（默认长边 256px），不在此处解码原图
  */
 
 import { useState, useEffect } from "preact/hooks";
 import type { FunctionalComponent } from "preact";
 import { t } from "../utils/i18n";
 import { getAPIClient } from "../utils/apiClientSingleton";
+import { wallpaperThumbUrl } from "../utils/constants";
 import type { WallpaperListResult } from "../types/api";
 
 export const GalleryContent: FunctionalComponent = () => {
@@ -126,9 +127,11 @@ export const GalleryContent: FunctionalComponent = () => {
               data-testid={`gallery-item-${item.name}`}
             >
               <img
-                src={`/api/wallpapers/${item.name}`}
+                src={wallpaperThumbUrl(item.name)}
                 alt={item.name}
                 className="w-full h-24 object-cover"
+                loading="lazy"
+                decoding="async"
               />
               <div className="p-2 space-y-1">
                 <div className="text-xs truncate" title={item.name}>

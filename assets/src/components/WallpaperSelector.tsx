@@ -7,7 +7,7 @@ import { useState, useEffect } from "preact/hooks";
 import type { FunctionalComponent } from "preact";
 import { t } from "../utils/i18n";
 import { getAPIClient } from "../utils/apiClientSingleton";
-import { WALLPAPER_FALLBACK_GRADIENT, WALLPAPER_LOCAL_PREFIX, resolveWallpaperUrl } from "../utils/constants";
+import { WALLPAPER_FALLBACK_GRADIENT, WALLPAPER_LOCAL_PREFIX, resolveWallpaperUrl, wallpaperThumbUrl } from "../utils/constants";
 
 interface WallpaperSelectorProps {
   /** 当前壁纸值（渐变/颜色/图片 URL） */
@@ -54,6 +54,7 @@ export const WallpaperSelector: FunctionalComponent<WallpaperSelectorProps> = ({
   const isGradient = value.startsWith("linear");
   const isColor = !isGradient && value.startsWith("#");
   const isImage = !isGradient && !isColor && value.length > 0;
+  const localFilename = isLocal ? value.slice(WALLPAPER_LOCAL_PREFIX.length) : "";
 
   useEffect(() => {
     setPreviewFailed(false);
@@ -257,9 +258,11 @@ export const WallpaperSelector: FunctionalComponent<WallpaperSelectorProps> = ({
               ) : (
                 <img
                   data-testid="selector-preview-img"
-                  src={resolveWallpaperUrl(value)}
+                  src={isLocal ? wallpaperThumbUrl(localFilename) : resolveWallpaperUrl(value)}
                   alt={t("modal.preview")}
                   className="w-full h-full object-cover"
+                  loading="lazy"
+                  decoding="async"
                   onError={() => setPreviewFailed(true)}
                 />
               )}
@@ -280,9 +283,11 @@ export const WallpaperSelector: FunctionalComponent<WallpaperSelectorProps> = ({
                     onClick={() => handleSelectLocal(img.name)}
                   >
                     <img
-                      src={`/api/wallpapers/${img.name}`}
+                      src={wallpaperThumbUrl(img.name)}
                       alt={img.name}
                       className="w-full h-16 object-cover"
+                      loading="lazy"
+                      decoding="async"
                     />
                   </div>
                 ))}

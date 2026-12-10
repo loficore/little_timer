@@ -6,18 +6,23 @@
 package handlers
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/image/draw"
 )
 
 // wallpapersDir 返回壁纸目录的绝对路径，首次使用时自动创建。
@@ -48,6 +53,25 @@ func sanitizeFilename(name string) string {
 		}
 	}
 	return string(out)
+}
+
+// wallpaperFilename 校验路径参数 `id` 是否为安全的壁纸文件名。
+//
+// 壁纸一律平铺存放在 wallpapers 目录下，文件名形如 `<uuid32>.<ext>`；
+// 这里拒绝空值、`.`/`..`、路径分隔符（`/` 与 `\`）以及任何带目录成分
+// 的输入，防止 `WallpaperServe` / `WallpaperThumb` / `WallpaperDelete`
+// 被 `../` 或绝对路径穿越出目录。返回原名（不做改写）。
+func wallpaperFilename(raw string) (string, bool) {
+	if raw == "" || raw == "." || raw == ".." {
+		return "", false
+	}
+	if strings.ContainsAny(raw, `/\`) {
+		return "", false
+	}
+	if filepath.Base(raw) != raw {
+		return "", false
+	}
+	return raw, true
 }
 
 // WallpaperUpload 接受带单个 "file" 字段的 `multipart/form-data` 请求。
@@ -167,8 +191,8 @@ func WallpaperList(c *gin.Context) {
 // WallpaperServe 根据文件扩展名设置 Content-Type。
 func WallpaperServe(c *gin.Context) {
 	a := appFromCtx(c)
-	filename := c.Param("id")
-	if filename == "" || strings.Contains(filename, "/") {
+	filename, ok := wallpaperFilename(c.Param("id"))
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"err": "Invalid filename"})
 		return
 	}
@@ -192,6 +216,143 @@ func WallpaperServe(c *gin.Context) {
 	c.File(filePath)
 }
 
+// 缩略图尺寸边界。默认 256 覆盖 CSS 尺寸在 64–96px、DPR≤3 的格子；
+// 上限 512 防止调用方拉出接近原图的大图。
+const (
+	wallpaperThumbDefaultSize = 256
+	wallpaperThumbMinSize     = 32
+	wallpaperThumbMaxSize     = 512
+)
+
+// parseWallpaperThumbSize 解析 `size` 查询参数：缺省/空串取默认 256，
+// 非数字返回 ok=false（调用方回 400），越界按边界截断。
+func parseWallpaperThumbSize(raw string) (int, bool) {
+	if raw == "" {
+		return wallpaperThumbDefaultSize, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, false
+	}
+	if n < wallpaperThumbMinSize {
+		n = wallpaperThumbMinSize
+	}
+	if n > wallpaperThumbMaxSize {
+		n = wallpaperThumbMaxSize
+	}
+	return n, true
+}
+
+// encodeWallpaperThumb 把壁纸原图等比缩到长边 `size` 并编码为 JPEG（质量 80）。
+//
+// 图片尺寸超过既有的 12000px 上限时返回 ErrWallpaperDimensionsTooLarge
+// （与上传管线一致，避免解码超大图撑爆内存）。扩展名对应的解码器缺失
+// （如 svg）或字节无法解码时返回错误，由调用方决定回退策略。
+func encodeWallpaperThumb(data []byte, ext string, size int) ([]byte, error) {
+	cfg, err := decodeConfig(bytes.NewReader(data), ext)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrWallpaperDecodeFailed, err)
+	}
+	if cfg.Width > 12000 || cfg.Height > 12000 {
+		return nil, ErrWallpaperDimensionsTooLarge
+	}
+
+	img, err := decodeFull(bytes.NewReader(data), ext)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrWallpaperDecodeFailed, err)
+	}
+
+	bounds := img.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	longEdge := w
+	if h > w {
+		longEdge = h
+	}
+
+	// 只缩小不放大：小图保持原尺寸再编码，避免为 64px 的原图生成 512px 的糊图。
+	if longEdge > size {
+		scale := float64(size) / float64(longEdge)
+		newW := int(float64(w) * scale)
+		newH := int(float64(h) * scale)
+		if newW < 1 {
+			newW = 1
+		}
+		if newH < 1 {
+			newH = 1
+		}
+		scaled := image.NewRGBA(image.Rect(0, 0, newW, newH))
+		draw.CatmullRom.Scale(scaled, scaled.Bounds(), img, bounds, draw.Over, nil)
+		img = scaled
+	}
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		return nil, fmt.Errorf("encoding jpeg thumbnail: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// WallpaperThumb 返回壁纸的 JPEG 缩略图：GET /api/wallpapers/:id/thumb?size=256。
+//
+// 画廊 / 选择器 / 弹窗里的格子只需要 64–96px，直接解码原图会让每张壁纸
+// 以整图解码结果常驻 WebKit 进程；缩略图把解码面钉在 ≤512px。
+//
+// 无法解码的直通格式（processWallpaperImage 里 .gif/.svg/.bmp 不解码）
+// 回退为原图字节 + 原始 MIME：仍能显示，不 panic；GIF 标准库可解码，
+// 因此只有 SVG / BMP 会走到回退分支。尺寸标注 >12000px 的图片与上传
+// 管线一致地返回 413，不做整图解码。
+func WallpaperThumb(c *gin.Context) {
+	a := appFromCtx(c)
+	filename, ok := wallpaperFilename(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"err": "Invalid filename"})
+		return
+	}
+	size, ok := parseWallpaperThumbSize(c.Query("size"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"err": "Invalid size"})
+		return
+	}
+
+	dir, err := wallpapersDir(a.DBPath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"err": "Wallpapers dir not found"})
+		return
+	}
+	filePath := filepath.Join(dir, filename)
+	info, err := os.Stat(filePath)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"err": "File not found"})
+		return
+	}
+	if info.Size() > 50*1024*1024 {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"err": "File too large"})
+		return
+	}
+
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"err": "File not found"})
+		return
+	}
+
+	ext := filepath.Ext(filename)
+	thumb, err := encodeWallpaperThumb(data, ext, size)
+	if err != nil {
+		if errors.Is(err, ErrWallpaperDimensionsTooLarge) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"err": "image dimensions too large"})
+			return
+		}
+		// 解码器缺失（svg/bmp 等）→ 回退原图字节，保证端点对任何已存壁纸可用。
+		c.Header("Cache-Control", "public, max-age=86400")
+		c.Data(http.StatusOK, mimeByExt(ext), data)
+		return
+	}
+
+	c.Header("Cache-Control", "public, max-age=86400")
+	c.Data(http.StatusOK, "image/jpeg", thumb)
+}
+
 // WallpaperDelete 先解绑再删除壁纸文件。
 //
 // 顺序对一致性至关重要:先在一个事务内解除所有 DB 对该壁纸的引用
@@ -200,8 +361,8 @@ func WallpaperServe(c *gin.Context) {
 // 同样返回 500；此时 DB 已解绑，可安全重试。
 func WallpaperDelete(c *gin.Context) {
 	a := appFromCtx(c)
-	filename := c.Param("id")
-	if filename == "" || strings.Contains(filename, "/") {
+	filename, ok := wallpaperFilename(c.Param("id"))
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"err": "Invalid filename"})
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"mime/multipart"
@@ -581,6 +582,230 @@ func TestHandleWallpaperServe_InvalidFilename(t *testing.T) {
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("filename %q: code = %d, want 400", filename, w.Code)
+		}
+	}
+}
+
+// --- WallpaperThumb：缩略图端点 ---
+
+// newWallpaperThumbRouter 装配一个只注册 thumb 路由的最小 gin 引擎，
+// 并注入测试 app（模拟 auth 中间件）。用它验证路由注册与 handler 行为，
+// 而不是绕过路由直接调 handler。
+func newWallpaperThumbRouter(a *app.App) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set("app", a) })
+	wg := r.Group("/api").Group("/wallpapers")
+	wg.GET("/:id/thumb", WallpaperThumb)
+	return r
+}
+
+// TestWallpaperThumb_ReturnsSmallJPEG 验证默认请求把 1200×900 原图
+// 缩成 256×192 的 JPEG，并带上与 WallpaperServe 一致的缓存头。
+func TestWallpaperThumb_ReturnsSmallJPEG(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+	name := createTestWallpaper(t, wallpaperDir, "thumbtest.png", createTestPNG(t, 1200, 900))
+	r := newWallpaperThumbRouter(a)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb", nil))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("Content-Type = %q, want image/jpeg", ct)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=86400" {
+		t.Errorf("Cache-Control = %q, want public, max-age=86400", cc)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode thumbnail: %v", err)
+	}
+	if format != "jpeg" {
+		t.Errorf("decoded format = %q, want jpeg", format)
+	}
+	if cfg.Width > 512 {
+		t.Fatalf("width = %d, want <= 512", cfg.Width)
+	}
+	// 默认 size=256，长边 1200 → 256；等比缩放后高 192。
+	if cfg.Width != 256 || cfg.Height != 192 {
+		t.Errorf("dimensions = %d×%d, want 256×192", cfg.Width, cfg.Height)
+	}
+}
+
+// TestWallpaperThumb_SizeClamped 验证 size 越界按边界截断。
+func TestWallpaperThumb_SizeClamped(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+	name := createTestWallpaper(t, wallpaperDir, "clamp.png", createTestPNG(t, 1200, 900))
+	r := newWallpaperThumbRouter(a)
+
+	cases := []struct {
+		query string
+		want  int
+	}{
+		{"?size=9999", 512},
+		{"?size=1", 32},
+		{"?size=64", 64},
+	}
+	for _, tc := range cases {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb"+tc.query, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("size %q: code = %d, body = %s", tc.query, w.Code, w.Body.String())
+		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+		if err != nil {
+			t.Fatalf("size %q: decode: %v", tc.query, err)
+		}
+		if cfg.Width != tc.want {
+			t.Errorf("size %q: width = %d, want %d", tc.query, cfg.Width, tc.want)
+		}
+	}
+}
+
+// TestWallpaperThumb_InvalidSize 验证非数字 size 返回 400。
+func TestWallpaperThumb_InvalidSize(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+	name := createTestWallpaper(t, wallpaperDir, "badsize.png", createTestPNG(t, 1200, 900))
+	r := newWallpaperThumbRouter(a)
+
+	for _, query := range []string{"?size=abc", "?size=12.5", "?size=ten"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb"+query, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("size %q: code = %d, want 400", query, w.Code)
+		}
+	}
+}
+
+// TestWallpaperThumb_InvalidFilename 验证路径穿越 / 空文件名被 400 拒绝。
+func TestWallpaperThumb_InvalidFilename(t *testing.T) {
+	a, _ := newWallpaperTestApp(t)
+	tests := []string{"", "../etc/passwd", "path/with/slash.png", "..", `a\b.png`}
+
+	for _, id := range tests {
+		gin.SetMode(gin.TestMode)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/wallpapers/x/thumb", nil)
+		c.Params = gin.Params{{Key: "id", Value: id}}
+		c.Set("app", a)
+
+		WallpaperThumb(c)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("filename %q: code = %d, want 400", id, w.Code)
+		}
+	}
+}
+
+// TestWallpaperThumb_NotFound 验证原图缺失返回 404。
+func TestWallpaperThumb_NotFound(t *testing.T) {
+	a, _ := newWallpaperTestApp(t)
+	r := newWallpaperThumbRouter(a)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/nonexistent.png/thumb", nil))
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("code = %d, want 404", w.Code)
+	}
+}
+
+// TestWallpaperThumb_PassthroughFormats 验证直通格式不会 panic：
+// GIF 可解码 → 输出 JPEG 缩略图；SVG / BMP 无法解码 → 回退原图字节。
+func TestWallpaperThumb_PassthroughFormats(t *testing.T) {
+	a, wallpaperDir := newWallpaperTestApp(t)
+
+	// GIF：标准库可解码 → 缩略图。
+	var gifBuf bytes.Buffer
+	if err := gif.Encode(&gifBuf, image.NewRGBA(image.Rect(0, 0, 300, 300)), nil); err != nil {
+		t.Fatalf("encode gif: %v", err)
+	}
+	gifName := createTestWallpaper(t, wallpaperDir, "anim.gif", gifBuf.Bytes())
+
+	// SVG / BMP：解码器缺失 → 原图字节直通。
+	svgData := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>`)
+	svgName := createTestWallpaper(t, wallpaperDir, "vector.svg", svgData)
+	bmpData := []byte("BM not really a bitmap")
+	bmpName := createTestWallpaper(t, wallpaperDir, "bitmap.bmp", bmpData)
+
+	r := newWallpaperThumbRouter(a)
+
+	get := func(t *testing.T, name string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/wallpapers/"+name+"/thumb", nil))
+		return w
+	}
+
+	t.Run("gif", func(t *testing.T) {
+		w := get(t, gifName)
+		if w.Code != http.StatusOK {
+			t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+		}
+		if ct := w.Header().Get("Content-Type"); ct != "image/jpeg" {
+			t.Errorf("Content-Type = %q, want image/jpeg", ct)
+		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+		if err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if cfg.Width != 256 || cfg.Height != 256 {
+			t.Errorf("dimensions = %d×%d, want 256×256", cfg.Width, cfg.Height)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+		mime string
+	}{
+		{svgName, svgData, "image/svg+xml"},
+		{bmpName, bmpData, "image/bmp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := get(t, tc.name)
+			if w.Code != http.StatusOK {
+				t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+			}
+			if ct := w.Header().Get("Content-Type"); ct != tc.mime {
+				t.Errorf("Content-Type = %q, want %q", ct, tc.mime)
+			}
+			if !bytes.Equal(w.Body.Bytes(), tc.data) {
+				t.Errorf("fallback body changed; want original bytes")
+			}
+			if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=86400" {
+				t.Errorf("Cache-Control = %q, want public, max-age=86400", cc)
+			}
+		})
+	}
+}
+
+// TestWallpaperFilename 覆盖 serve/thumb/delete 共用的文件名校验。
+func TestWallpaperFilename(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"0123456789abcdef0123456789abcdef.jpg", true},
+		{"serve_test.png", true},
+		{"", false},
+		{".", false},
+		{"..", false},
+		{"../etc/passwd", false},
+		{"a/b.png", false},
+		{`a\b.png`, false},
+	}
+	for _, tc := range cases {
+		got, ok := wallpaperFilename(tc.in)
+		if ok != tc.want {
+			t.Errorf("wallpaperFilename(%q) ok = %v, want %v", tc.in, ok, tc.want)
+		}
+		if ok && got != tc.in {
+			t.Errorf("wallpaperFilename(%q) = %q, want unchanged", tc.in, got)
 		}
 	}
 }

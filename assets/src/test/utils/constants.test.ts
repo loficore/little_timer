@@ -6,6 +6,7 @@ import {
   TIME_DISPLAY_STYLE_OPTIONS,
   TIMER_MODES,
   WALLPAPER_FALLBACK_GRADIENT,
+  wallpaperThumbUrl,
   isAllowedWallpaperUrl,
   API_ENDPOINTS,
   DEFAULT_TIMEZONE,
@@ -113,6 +114,16 @@ describe("constants", () => {
 
     it("应该拒绝未知的 http 域名", () => {
       expect(isAllowedWallpaperUrl("https://evil.example.com/x.png")).toBe(false);
+    });
+  });
+
+  describe("wallpaperThumbUrl", () => {
+    it("应该生成默认 256px 的缩略图 URL", () => {
+      expect(wallpaperThumbUrl("abc.png")).toBe("/api/wallpapers/abc.png/thumb?size=256");
+    });
+
+    it("应该允许指定尺寸", () => {
+      expect(wallpaperThumbUrl("abc.png", 96)).toBe("/api/wallpapers/abc.png/thumb?size=96");
     });
   });
 

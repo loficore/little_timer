@@ -84,8 +84,11 @@ describe("WallpaperGalleryPage", () => {
     expect(screen.getByText("Size: 100 KB")).toBeTruthy();
     expect(screen.getByTestId("gallery-refs-a.png")).toBeTruthy();
     expect(screen.queryByTestId("gallery-refs-b.jpg")).toBeNull();
-    const img = document.querySelector('img[src="/api/wallpapers/a.png"]') as HTMLImageElement;
+    // 画廊格子加载服务端缩略图（长边 256），不是原图。
+    const img = document.querySelector('img[src="/api/wallpapers/a.png/thumb?size=256"]') as HTMLImageElement;
     expect(img).toBeTruthy();
+    expect(img.getAttribute("loading")).toBe("lazy");
+    expect(img.getAttribute("decoding")).toBe("async");
   });
 
   it("shows confirm dialog with refs info when deleting a referenced wallpaper", async () => {

@@ -98,6 +98,7 @@ neo-src/frontend/bindings/
 neo-src/cmd/server/assets/index.html
 neo-src/cmd/server/assets/fonts/
 neo-src/cmd/server/assets/i18n/
+neo-src/cmd/server/assets/audio/
 
 # === Agent & Tooling ===
 .unipi/
@@ -130,3 +131,5 @@ design-audit/
 # perf 采集产物(大且含绝对路径,不入库)
 perf-out/
 
+# === 软著材料（源码摘录 + 生成物，本地留底，不入库） ===
+/scripts/private/softcopy/

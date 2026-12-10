@@ -67,4 +67,28 @@ describe("SevenSegmentDisplay", () => {
     const segments = display.querySelectorAll(".seven-segment-seg.is-on");
     expect(segments.length).toBe(2);
   });
+
+  it("数字变化时复用同一位置的 DOM 节点（key 稳定）", () => {
+    const { container, rerender } = render(<SevenSegmentDisplay value="00:05" />);
+    const charsBefore = Array.from(container.querySelectorAll(".seven-segment-char"));
+    expect(charsBefore).toHaveLength(5);
+
+    rerender(<SevenSegmentDisplay value="00:04" />);
+    const charsAfter = Array.from(container.querySelectorAll(".seven-segment-char"));
+
+    expect(charsAfter).toHaveLength(5);
+    // 修复前 key 是 `${char}-${index}`，末位 '5'→'4' 会换 key → 节点被重建 → 这条红。
+    expect(charsAfter[4]).toBe(charsBefore[4]);
+    // 未变的位也必须复用。
+    expect(charsAfter[0]).toBe(charsBefore[0]);
+  });
+
+  it("从 59:59 切到 1:00:00 渲染 7 个字符位且不抛错", () => {
+    const { container, rerender } = render(<SevenSegmentDisplay value="59:59" />);
+
+    expect(() => rerender(<SevenSegmentDisplay value="1:00:00" />)).not.toThrow();
+
+    const chars = container.querySelectorAll(".seven-segment-char");
+    expect(chars).toHaveLength(7);
+  });
 });

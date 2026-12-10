@@ -29,6 +29,13 @@ var (
 	ErrWallpaperUnsupportedFormat = errors.New("unsupported wallpaper format")
 )
 
+// wallpaperMaxLongEdge 是上传壁纸缩放后的长边上限。
+//
+// 取 1920 是为了把前端解码面钉死在 1920×1920 以内：RGBA 位图最坏
+// 1920×1920×4 ≈ 14.7 MB（旧上限 2560 时为 ≈26 MB，且正方形长宽比
+// 会撞满最坏值）。只影响新上传，既有文件不动。
+const wallpaperMaxLongEdge = 1920
+
 // newUUIDHex 用 crypto/rand 返回 32 位小写 hex 字符串。不使用第三方 UUID 库。
 func newUUIDHex() string {
 	b := make([]byte, 16)
@@ -43,7 +50,7 @@ func newUUIDHex() string {
 //
 // 按输入扩展名的行为：
 //
-//	.jpg / .jpeg / .png / .webp → 解码，长边 >2560 则缩放，再编码
+//	.jpg / .jpeg / .png / .webp → 解码，长边 >wallpaperMaxLongEdge 则缩放，再编码
 //	.gif / .svg / .bmp            → 直通（原样返回原始字节）
 func processWallpaperImage(src io.Reader, ext string) ([]byte, string, error) {
 	data, err := io.ReadAll(src)
@@ -84,15 +91,15 @@ func processDecodeEncode(data []byte, ext string) ([]byte, string, error) {
 		return nil, "", fmt.Errorf("%w: %v", ErrWallpaperDecodeFailed, err)
 	}
 
-	// 3. 长边超过 2560px 则缩小（保持宽高比）。
+	// 3. 长边超过 wallpaperMaxLongEdge 则缩小（保持宽高比）。
 	bounds := img.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
 	longEdge := w
 	if h > w {
 		longEdge = h
 	}
-	if longEdge > 2560 {
-		scale := 2560.0 / float64(longEdge)
+	if longEdge > wallpaperMaxLongEdge {
+		scale := float64(wallpaperMaxLongEdge) / float64(longEdge)
 		newW := int(float64(w) * scale)
 		newH := int(float64(h) * scale)
 		if newW < 1 {

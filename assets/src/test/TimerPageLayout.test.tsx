@@ -41,13 +41,6 @@ vi.mock("../utils/audio", () => ({
   })),
 }));
 
-vi.mock("../hooks/useSSE", () => ({
-  useSSE: vi.fn(() => ({
-    isConnected: false,
-    lastMessage: null,
-  })),
-}));
-
 vi.mock("../utils/logger", () => ({
   logSuccess: vi.fn(),
   logError: vi.fn(),

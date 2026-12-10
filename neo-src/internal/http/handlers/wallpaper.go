@@ -6,18 +6,25 @@
 package handlers
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	"image/gif"
+	"image/jpeg"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/image/draw"
 )
 
 // wallpapersDir 返回壁纸目录的绝对路径，首次使用时自动创建。
@@ -48,6 +55,25 @@ func sanitizeFilename(name string) string {
 		}
 	}
 	return string(out)
+}
+
+// wallpaperFilename 校验路径参数 `id` 是否为安全的壁纸文件名。
+//
+// 壁纸一律平铺存放在 wallpapers 目录下，文件名形如 `<uuid32>.<ext>`；
+// 这里拒绝空值、`.`/`..`、路径分隔符（`/` 与 `\`）以及任何带目录成分
+// 的输入，防止 `WallpaperServe` / `WallpaperThumb` / `WallpaperDelete`
+// 被 `../` 或绝对路径穿越出目录。返回原名（不做改写）。
+func wallpaperFilename(raw string) (string, bool) {
+	if raw == "" || raw == "." || raw == ".." {
+		return "", false
+	}
+	if strings.ContainsAny(raw, `/\`) {
+		return "", false
+	}
+	if filepath.Base(raw) != raw {
+		return "", false
+	}
+	return raw, true
 }
 
 // WallpaperUpload 接受带单个 "file" 字段的 `multipart/form-data` 请求。
@@ -167,8 +193,8 @@ func WallpaperList(c *gin.Context) {
 // WallpaperServe 根据文件扩展名设置 Content-Type。
 func WallpaperServe(c *gin.Context) {
 	a := appFromCtx(c)
-	filename := c.Param("id")
-	if filename == "" || strings.Contains(filename, "/") {
+	filename, ok := wallpaperFilename(c.Param("id"))
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"err": "Invalid filename"})
 		return
 	}
@@ -192,6 +218,207 @@ func WallpaperServe(c *gin.Context) {
 	c.File(filePath)
 }
 
+// 缩略图尺寸边界。`size` 是缩略图要**覆盖**的方框边长（见
+// encodeWallpaperThumb）：默认 256 覆盖 CSS 尺寸 64–96px、DPR 2 的格子；
+// 上限 512 让输出面积封顶在 4×512² ≈ 1 MP 之内。
+const (
+	wallpaperThumbDefaultSize = 256
+	wallpaperThumbMinSize     = 32
+	wallpaperThumbMaxSize     = 512
+
+	// wallpaperThumbLongEdgeCap 是输出长边相对 `size` 的倍数上限，
+	// 防止极端全景图（如 4000×500）把缩略图面积撑大。
+	wallpaperThumbLongEdgeCap = 4
+)
+
+// parseWallpaperThumbSize 解析 `size` 查询参数：缺省/空串取默认 256，
+// 非数字返回 ok=false（调用方回 400），越界按边界截断 —— 包括超出 int64
+// 范围的数值（如 99999999999999999999），按符号落到对应边界。
+func parseWallpaperThumbSize(raw string) (int, bool) {
+	if raw == "" {
+		return wallpaperThumbDefaultSize, true
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		if !errors.Is(err, strconv.ErrRange) {
+			return 0, false
+		}
+		// ParseInt 在溢出时已把值夹到 int64 两端，这里只是在注释层面
+		// 明确"越界按边界截断"同样适用于数值溢出。
+		if strings.HasPrefix(raw, "-") {
+			n = math.MinInt64
+		} else {
+			n = math.MaxInt64
+		}
+	}
+	if n < int64(wallpaperThumbMinSize) {
+		return wallpaperThumbMinSize, true
+	}
+	if n > int64(wallpaperThumbMaxSize) {
+		return wallpaperThumbMaxSize, true
+	}
+	return int(n), true
+}
+
+// encodeWallpaperThumb 把壁纸原图缩成"至少覆盖 size×size 方框"的 JPEG
+// （质量 80）：**短边**缩到 size，长边封顶 wallpaperThumbLongEdgeCap×size。
+//
+// 按短边而非长边，是因为格子用 `object-cover` 渲染：竖构图壁纸在横向格子
+// 里被放大的方向是它的短边（宽度）。按长边缩会让 1200×1893 的竖图只剩
+// 162×256，格子再放大回 200+ device px 就比原图更糊。
+//
+// 输出面积因此有界：短边 ≤ size、长边 ≤ 4×size，size 上限 512 时 ≤ 约 1 MP。
+// 小图不放大（scale 取 1），避免为 64px 的原图生成 512px 的糊图。
+//
+// 图片尺寸超过既有的 12000px 上限时返回 ErrWallpaperDimensionsTooLarge
+// （与上传管线一致，避免解码超大图撑爆内存）。字节无法解码时返回
+// ErrWallpaperDecodeFailed —— 调用方按"损坏/截断"处理。
+func encodeWallpaperThumb(data []byte, ext string, size int) ([]byte, error) {
+	cfg, err := decodeConfig(bytes.NewReader(data), ext)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrWallpaperDecodeFailed, err)
+	}
+	if cfg.Width > 12000 || cfg.Height > 12000 {
+		return nil, ErrWallpaperDimensionsTooLarge
+	}
+
+	img, err := decodeFull(bytes.NewReader(data), ext)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrWallpaperDecodeFailed, err)
+	}
+
+	bounds := img.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	shortEdge, longEdge := w, h
+	if h < w {
+		shortEdge, longEdge = h, w
+	}
+
+	scale := 1.0
+	if shortEdge > size {
+		scale = float64(size) / float64(shortEdge)
+	}
+	if longCap := wallpaperThumbLongEdgeCap * size; float64(longEdge)*scale > float64(longCap) {
+		scale = float64(longCap) / float64(longEdge)
+	}
+
+	if scale < 1 {
+		newW := int(math.Round(float64(w) * scale))
+		newH := int(math.Round(float64(h) * scale))
+		if newW < 1 {
+			newW = 1
+		}
+		if newH < 1 {
+			newH = 1
+		}
+		scaled := image.NewRGBA(image.Rect(0, 0, newW, newH))
+		draw.CatmullRom.Scale(scaled, scaled.Bounds(), img, bounds, draw.Over, nil)
+		img = scaled
+	}
+
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		return nil, fmt.Errorf("encoding jpeg thumbnail: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// wallpaperPassthroughExt 判断扩展名是否属于"上传管线原样落盘"的格式。
+//
+// processWallpaperImage 对 .gif / .svg / .bmp 不解码不重编码，直接存原字节。
+// svg / bmp 没有解码器；gif 虽然标准库可解，但上传时没有 ≤1920px 的尺寸
+// 上限（jpg/png 才有），整图解码一张 8000×8000 的 gif 会吃掉几百 MB ——
+// 所以这三类都只能回退原图字节。其中 gif 额外做一次只读头部的
+// DecodeConfig 体检（损坏/截断 → 404），svg/bmp 没有解码器，无从体检。
+func wallpaperPassthroughExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".gif", ".svg", ".bmp":
+		return true
+	default:
+		return false
+	}
+}
+
+// WallpaperThumb 返回壁纸的 JPEG 缩略图：GET /api/wallpapers/:id/thumb?size=256。
+//
+// 画廊 / 选择器 / 弹窗里的格子只需要 64–96px CSS 尺寸，直接解码原图会让
+// 每张壁纸以整图解码结果常驻 WebKit 进程；缩略图把解码面钉在 ≤ 约 1 MP。
+// `size` 是缩略图要覆盖的方框边长（短边缩到它），前端按"格子 CSS 尺寸 ×
+// DPR"取值。
+//
+// 只有上传管线原样落盘的直通格式（svg / bmp / gif，见
+// wallpaperPassthroughExt）才回退原图字节 + 原始 MIME —— 它们没有可用的
+// 缩略图。期待可解码的格式（jpg / png / webp）解码失败说明文件损坏或截断，
+// 回 404 且不设长缓存，避免每个格子都去下载整张原图还缓存一天。
+// 尺寸标注 >12000px 的图片与上传管线一致地返回 413，不做整图解码。
+func WallpaperThumb(c *gin.Context) {
+	a := appFromCtx(c)
+	filename, ok := wallpaperFilename(c.Param("id"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"err": "Invalid filename"})
+		return
+	}
+	size, ok := parseWallpaperThumbSize(c.Query("size"))
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"err": "Invalid size"})
+		return
+	}
+
+	dir, err := wallpapersDir(a.DBPath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"err": "Wallpapers dir not found"})
+		return
+	}
+	filePath := filepath.Join(dir, filename)
+	info, err := os.Stat(filePath)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"err": "File not found"})
+		return
+	}
+	if info.Size() > 50*1024*1024 {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"err": "File too large"})
+		return
+	}
+
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"err": "File not found"})
+		return
+	}
+
+	ext := filepath.Ext(filename)
+	if wallpaperPassthroughExt(ext) {
+		// 直通格式（上传管线原样落盘）没有缩略图可生成 —— 回退原图字节。
+		// gif 是位图且标准库能只读头部，顺手做一次 DecodeConfig 体检：
+		// 损坏/截断的 gif 与 jpg/png 一样回 404，而不是 200 + 24h 缓存。
+		// svg/bmp 没有解码器，无法体检，只能原样返回。
+		if strings.EqualFold(ext, ".gif") {
+			if _, err := gif.DecodeConfig(bytes.NewReader(data)); err != nil {
+				c.JSON(http.StatusNotFound, gin.H{"err": "Thumbnail unavailable"})
+				return
+			}
+		}
+		c.Header("Cache-Control", "public, max-age=86400")
+		c.Data(http.StatusOK, mimeByExt(ext), data)
+		return
+	}
+
+	thumb, err := encodeWallpaperThumb(data, ext, size)
+	if err != nil {
+		if errors.Is(err, ErrWallpaperDimensionsTooLarge) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"err": "image dimensions too large"})
+			return
+		}
+		// 期待可解码的格式解码失败 = 文件损坏/截断。回 404 且不设长缓存，
+		// 既不把原图字节当"成功"吐出去，也不让坏文件被缓存一整天。
+		c.JSON(http.StatusNotFound, gin.H{"err": "Thumbnail unavailable"})
+		return
+	}
+
+	c.Header("Cache-Control", "public, max-age=86400")
+	c.Data(http.StatusOK, "image/jpeg", thumb)
+}
+
 // WallpaperDelete 先解绑再删除壁纸文件。
 //
 // 顺序对一致性至关重要:先在一个事务内解除所有 DB 对该壁纸的引用
@@ -200,8 +427,8 @@ func WallpaperServe(c *gin.Context) {
 // 同样返回 500；此时 DB 已解绑，可安全重试。
 func WallpaperDelete(c *gin.Context) {
 	a := appFromCtx(c)
-	filename := c.Param("id")
-	if filename == "" || strings.Contains(filename, "/") {
+	filename, ok := wallpaperFilename(c.Param("id"))
+	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"err": "Invalid filename"})
 		return
 	}

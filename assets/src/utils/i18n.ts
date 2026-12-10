@@ -1,22 +1,27 @@
-import toml from "toml";
-
 // Vite 根绝对 glob（相对项目根解析，而非本文件所在目录）
-const rawI18n = import.meta.glob("/i18n/*.toml", {
-  as: "raw",
-  eager: true,
-});
-
+// i18n/*.json 由原 TOML 词典一次性转换而来（不引入构建依赖）；
+// Vite 对 JSON 默认返回 `{ default: obj }`，必须显式 `import: "default"`
+// 才能拿到消息对象本身。
 type Messages = Record<string, unknown>;
+
+const rawI18n = import.meta.glob("/i18n/*.json", {
+  eager: true,
+  import: "default",
+}) as Record<string, Messages>;
 
 type LangCode = "ZH" | "EN" | "JP";
 
-const embeddedLangs: Record<LangCode, string> = {
-  ZH: rawI18n["/i18n/zh.toml"] ?? "",
-  EN: rawI18n["/i18n/en.toml"] ?? "",
-  JP: rawI18n["/i18n/jp.toml"] ?? "",
+export const zhMessages: Messages = rawI18n["/i18n/zh.json"];
+export const enMessages: Messages = rawI18n["/i18n/en.json"];
+export const jpMessages: Messages = rawI18n["/i18n/jp.json"];
+
+const embeddedLangs: Record<LangCode, Messages> = {
+  ZH: zhMessages,
+  EN: enMessages,
+  JP: jpMessages,
 };
 
-const defaultMessages = toml.parse(embeddedLangs.ZH);
+const defaultMessages = zhMessages;
 let messages: Messages = defaultMessages;
 let currentLang: LangCode = "ZH";
 
@@ -47,14 +52,15 @@ export function t(path: string, params?: Record<string, string | number>): strin
 }
 
 /**
- * 设置当前语言，会重新加载对应语言的翻译文件
+ * 设置当前语言，切换到内联的对应语言消息对象
  * @param lang - 语言代码，如 "ZH"、"EN"、"JP"
  */
 export function setLanguage(lang: string): void {
   const upper = lang.toUpperCase() as LangCode;
   try {
-    messages = defaultMessages;
-    Object.assign(messages, toml.parse(embeddedLangs[upper] ?? ""));
+    const next = embeddedLangs[upper];
+    if (!next) throw new Error(`Unknown language: ${lang}`);
+    messages = next;
     currentLang = upper;
   } catch (err) {
     console.error("Failed to load language", lang, err);

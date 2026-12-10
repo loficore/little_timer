@@ -7,7 +7,7 @@
 退出码:
     0  通过（--advisory 时超限也只 WARN）
     1  超过相对阈值或绝对上限
-    2  输入缺失 / 环境不可比（display、build、webkit、runner 任一不匹配）
+    2  输入缺失 / 环境不可比（display、build、webkit、runner、carrier、wallpaper 任一不匹配）
 
 阈值来源优先级：--max-regression > baseline.max_regression_pct > budget.max_regression_pct > 15。
 CEILINGS 由 baseline.ceilings 覆盖 budget.ceilings；budget 默认取 baseline 同目录的
@@ -19,7 +19,9 @@ import json
 import os
 import sys
 
-ENV_KEYS = ("runner", "display", "build", "webkit")
+# carrier（floor 页载体 data|http）与 wallpaper（文件名|none）也参与可比性判断：
+# 不同载体的 floor 数字不可比。旧 baseline 没有这两个字段时按「缺失即跳过」处理。
+ENV_KEYS = ("runner", "display", "build", "webkit", "carrier", "wallpaper")
 
 
 def die(message):

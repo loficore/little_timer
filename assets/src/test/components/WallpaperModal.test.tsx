@@ -134,4 +134,27 @@ describe("WallpaperModal", () => {
     expect(screen.getByTestId("modal-preview-fallback")).toBeTruthy();
     expect(screen.queryByTestId("modal-preview-img")).toBeNull();
   });
+
+  it("本地壁纸格子使用服务端缩略图并懒加载", async () => {
+    mockListWallpapers.mockResolvedValue([{ name: "a.png" }]);
+
+    const { container } = render(
+      <WallpaperModal
+        isOpen={true}
+        value=""
+        onChange={mockOnChange}
+        onClose={mockOnClose}
+      />
+    );
+
+    fireEvent.click(screen.getByText("Image"));
+
+    const img = await waitFor(() => {
+      const el = container.querySelector('img[src="/api/wallpapers/a.png/thumb?size=256"]') as HTMLImageElement;
+      expect(el).toBeTruthy();
+      return el;
+    });
+    expect(img.getAttribute("loading")).toBe("lazy");
+    expect(img.getAttribute("decoding")).toBe("async");
+  });
 });

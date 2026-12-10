@@ -65,22 +65,24 @@ const SevenSegmentDigit: FunctionalComponent<SevenSegmentDigitProps> = memo(({ c
 
 export const SevenSegmentDisplay: FunctionalComponent<SevenSegmentDisplayProps> = memo(({ value, className = "" }) => {
   const digits = useMemo(() => Array.from(value), [value]);
+  // 段位映射在 map 之外一次算好：Hook 数量只随组件本身变化，
+  // 不随字符数（59:59 → 1:00:00）变化。
+  const digitSegments = useMemo(
+    () => digits.map((char) => DIGIT_SEGMENTS[char] ?? []),
+    [digits]
+  );
 
   return (
     <span className={`seven-segment-display ${className} is-active`} role="img" aria-label={value}>
-      {digits.map((char, index) => {
-        const onSegments = useMemo(
-          () => DIGIT_SEGMENTS[char] ?? [],
-          [char]
-        );
-        return (
-          <SevenSegmentDigit
-            key={`${char}-${index}`}
-            char={char}
-            onSegments={onSegments}
-          />
-        );
-      })}
+      {digits.map((char, index) => (
+        // key 按下标固定：同一位置的字符节点被复用，数字变化只打 class 补丁，
+        // 不整块卸载重挂（7 个字符 span + 每字符 7 段）。
+        <SevenSegmentDigit
+          key={index}
+          char={char}
+          onSegments={digitSegments[index]}
+        />
+      ))}
     </span>
   );
 });

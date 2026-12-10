@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "preact/hooks";
+import { useState, useEffect, useRef, useCallback } from "preact/hooks";
 import type { FunctionalComponent } from "preact";
 import { getAPIClient } from "./utils/apiClientSingleton";
 import { logSuccess, logError } from "./utils/logger";
@@ -10,10 +10,11 @@ import {
     loadAudioPreferences,
     type AudioPreferences,
 } from "./utils/audio";
-import { SevenSegmentDisplay } from "./components/SevenSegmentDisplay";
 import { DropdownSelect } from "./components/DropdownSelect";
 import { TimerConfig as TimerConfigComponent } from "./components/TimerConfig";
-import { useSSE } from "./hooks/useSSE";
+import type { TimerConfigData } from "./components/TimerConfig";
+import { TimerClock } from "./components/TimerClock";
+import type { TimeDisplayStyle } from "./components/TimerClock";
 import { useFinishTransition } from "./hooks/useFinishTransition";
 import { useTimer } from "./hooks/useTimer";
 import type { TimerMode } from "./hooks/useTimer";
@@ -22,7 +23,6 @@ import { vibrateForToast } from "./utils/vibrate";
 import { PlayIconComponent, PauseIconComponent, CheckIconComponent, ResetIcon, CloseIcon, PlusIconComponent, ChevronDownIconComponent, ForwardIconComponent } from "./utils/icons";
 
 type LayoutDensity = "compact" | "normal" | "spacious";
-type TimeDisplayStyle = "classic" | "seven_segment";
 
 interface TimerPageProps {
     onHabitsClick?: () => void;
@@ -55,7 +55,6 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
     const autoRecordTriggeredRef = useRef(false);
     const apiClientRef = useRef(getAPIClient());
     const previousFinishedRef = useRef(false);
-    const initialDataLoadedRef = useRef(false);
     const timerDisplayRef = useRef<HTMLDivElement | null>(null);
     const finishFlashTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -78,8 +77,8 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
         finish,
     } = useTimer({ active });
 
-    const { isConnected: sseConnected, lastState } = useSSE();
-    const { displayValue: transitionDisplayValue, isTransitioning, startTransition } = useFinishTransition(lastState);
+    // 服务端权威时钟同步另立需求：目前没有可用的实时状态源，传 null。
+    const { displayValue: transitionDisplayValue, isTransitioning, startTransition } = useFinishTransition(null);
 
     useEffect(() => {
         const handleSettingChange = (e: Event) => {
@@ -118,14 +117,6 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
             void loadData();
         }
     }, [showHabitPicker]);
-
-    // 当 SSE 连接成功且初始数据还未加载时，重新尝试加载数据
-    useEffect(() => {
-        if (sseConnected && !initialDataLoadedRef.current) {
-            console.log('SSE 连接成功，重新加载数据...');
-            void loadData();
-        }
-    }, [sseConnected]);
 
     useEffect(() => {
         const latest = loadAudioPreferences();
@@ -204,7 +195,6 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
                 setHabitSets(Array.isArray(sets) ? sets : []);
                 const allHabits = await client.getHabits();
                 setHabits(Array.isArray(allHabits) ? allHabits : []);
-                initialDataLoadedRef.current = true;
                 return true;
             } catch (e: any) {
                 retryCount++;
@@ -317,7 +307,7 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
                 void loadHabitDetail(selectedHabitId);
             }
             const localTime = timerConfig.mode === "stopwatch" ? elapsedSeconds : remainingSeconds;
-            const authoritativeTime = lastState?.time ?? localTime;
+            const authoritativeTime = localTime;
             startTransition(localTime, authoritativeTime);
         } catch (e) {
             logError(`结束计时失败: ${e}`);
@@ -356,6 +346,16 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
             logError(`加载习惯详情失败: ${e}`);
         }
     };
+
+    // 每秒 tick 都会重渲染 TimerPage；这两个 handler 必须引用稳定，
+    // 否则 memo 化的 DropdownSelect / TimerConfig 每帧都会因新函数引用而重渲染。
+    const handleModeChange = useCallback((value: string | number) => {
+        setTimerConfig({ mode: value as TimerMode });
+    }, [setTimerConfig]);
+
+    const handleTimerConfigChange = useCallback((config: Partial<TimerConfigData>) => {
+        setTimerConfig(config);
+    }, [setTimerConfig]);
 
     const timeDisplay = isTransitioning ? transitionDisplayValue : displayTime;
     const timeStateClass = isFinished
@@ -414,7 +414,7 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
                              { value: "stopwatch", label: t("timer.stopwatch") },
                              { value: "countdown", label: t("timer.countdown") }
                          ]}
-                        onChange={(value) => setTimerConfig({...timerConfig, mode: value as TimerMode})}
+                        onChange={handleModeChange}
                         disabled={isRunning}
                         centered
                     />
@@ -424,26 +424,16 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
                     config={timerConfig}
                     isRunning={isRunning}
                     isCountdownMode={timerConfig.mode === "countdown"}
-                    onChange={(config) => setTimerConfig({...timerConfig, ...config})}
+                    onChange={handleTimerConfigChange}
                 />
 
                 <div className="flex flex-1 flex-col items-center justify-center">
-                <div ref={timerDisplayRef} data-testid="timer-display" className="my-clock-glass mb-3 sm:mb-4">
-                                    <div className={`text-[clamp(2.8rem,14vw,8rem)] leading-none font-mono font-semibold time-transition flex items-center justify-center ${timeDisplayStyle === "seven_segment" ? "time-style-seven-segment" : "time-style-classic"} ${timeStateClass}`}>
-                       {timeDisplayStyle === "seven_segment" ? (
-                            <SevenSegmentDisplay value={timeDisplay} />
-                        ) : (
-                            <span className="time-value-swap">
-                                {timeDisplay.split(":").map((part, i, arr) => (
-                                    <span key={i}>
-                                        {part}
-                                        {i < arr.length - 1 && <span className="time-classic-colon">:</span>}
-                                    </span>
-                                ))}
-                            </span>
-                        )}
-                   </div>
-                </div>
+                    <TimerClock
+                        value={timeDisplay}
+                        style={timeDisplayStyle}
+                        stateClass={timeStateClass}
+                        containerRef={timerDisplayRef}
+                    />
 
                 {timerConfig.mode === "countdown" && isRunning && (
                     <div className="text-base sm:text-lg text-base-content/60 mb-6 sm:mb-7">

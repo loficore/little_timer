@@ -153,6 +153,43 @@ class MemoryReportTest(unittest.TestCase):
         self.assertEqual(metrics["time_to_ready_ms"], 1870)
         self.assertNotIn("timer_cpu_pct", metrics["summary"])
 
+    def test_report_splits_by_process(self):
+        write_csv(self.samples, idle_rows() + timer_rows())
+        res = run(self.samples, self.out, "--process-breakdown")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(self.out) as f:
+            metrics = json.load(f)
+        by = metrics["summary"]["by_process"]
+        self.assertIn("server-webview", by)
+        self.assertIn("pss_mb", by["server-webview"])
+        self.assertIn("WebKitWebProcess", by)
+        # 合成器不进应用拆分
+        self.assertNotIn("mutter", by)
+        # idle 后 50%（ts 104/106）按进程取 PSS 中位数再转 MB
+        self.assertAlmostEqual(by["server-webview"]["pss_mb"], round(125000 / 1024, 1), places=1)
+        self.assertAlmostEqual(by["WebKitWebProcess"]["pss_mb"], round(225000 / 1024, 1), places=1)
+        # 按 PSS 降序
+        self.assertEqual(list(by)[0], "WebKitWebProcess")
+        # CPU 也按进程拆：WebKit 在 idle 不涨 tick，server-webview 涨 200 tick / 6 s
+        self.assertEqual(by["WebKitWebProcess"]["cpu_pct"], 0.0)
+        self.assertAlmostEqual(
+            by["server-webview"]["cpu_pct"], round(200 / CLK_TCK / 6 * 100, 1), places=1
+        )
+        # 各进程之和 = 同一阶段的应用合计
+        self.assertAlmostEqual(
+            sum(v["pss_mb"] for v in by.values()),
+            metrics["summary"]["idle_pss_mb"],
+            places=1,
+        )
+
+    def test_process_breakdown_opt_in(self):
+        write_csv(self.samples, idle_rows() + timer_rows())
+        res = run(self.samples, self.out)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(self.out) as f:
+            metrics = json.load(f)
+        self.assertNotIn("by_process", metrics["summary"])
+
     def test_smoke_carries_time_to_ready(self):
         write_csv(self.samples, idle_rows() + timer_rows())
         res = run(self.samples, self.out, "--scenario", "smoke", "--time-to-ready-ms", "2100")

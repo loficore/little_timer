@@ -288,28 +288,6 @@
   top: 68%;
 }
 
-.apexcharts-tooltip,
-.apexcharts-xaxistooltip,
-.apexcharts-yaxistooltip {
-  z-index: 120 !important;
-  background: color-mix(in oklab, var(--my-surface-strong) 96%, transparent) !important;
-  color: var(--my-on-surface) !important;
-  border: 1px solid color-mix(in oklab, var(--my-outline) 58%, transparent) !important;
-  box-shadow: var(--my-elevation-2, 0 8px 22px rgba(0, 0, 0, 0.2)) !important;
-}
-
-.apexcharts-tooltip * {
-  color: var(--my-on-surface) !important;
-}
-
-html.light-mode .apexcharts-tooltip,
-html.light-mode .apexcharts-xaxistooltip,
-html.light-mode .apexcharts-yaxistooltip {
-  background: color-mix(in oklab, var(--my-surface-strong) 98%, #ffffff 2%) !important;
-  color: var(--my-on-surface) !important;
-  border: 1px solid color-mix(in oklab, var(--my-outline) 72%, transparent) !important;
-}
-
 @keyframes glow {
   0%, 100% {
     text-shadow: 0 0 20px rgba(99, 102, 241, 0.3);

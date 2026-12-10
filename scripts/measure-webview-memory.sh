@@ -3,14 +3,15 @@
 #
 # 用法:
 #   scripts/measure-webview-memory.sh [--binary PATH] [--out DIR] \
-#       [--scenario smoke|soak|floor] [--display auto|mutter|xvfb]
+#       [--scenario smoke|soak|floor] [--display auto|mutter|xvfb] \
+#       [--wallpaper PATH] [--app-url URL]
 #
 # 产物（默认 perf-out/memory-<时间戳>/）:
 #   samples.csv  metrics.json  screenshots/  app.log  display.env
 #
 # 前提: 已用 `just webview-build`（-tags "webview,embed_ui"）构建出 release/embed
 # 二进制；本机 8080 空闲（embedded URL 固定 8080）。数字只在同一 environment
-# （display/build/webkit/runner）之间比较。
+# （display/build/webkit/runner/wallpaper/carrier）之间比较。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,6 +20,10 @@ OUT=""
 SCENARIO=smoke
 DISPLAY_KIND=auto
 PORT=8080
+WALLPAPER=""
+WALLPAPER_NAME=""
+WALLPAPER_SERVED=""
+APP_URL=""
 
 usage() {
     cat <<'EOF'
@@ -30,6 +35,13 @@ usage() {
                             默认 smoke（soak 用于发布前 10 分钟斜率；
                             floor 只加载空白页，量 WebKit 引擎地板）
   --display auto|mutter|xvfb
+  --wallpaper PATH          floor 场景的背景图（只允许配 --scenario floor）。
+                            图片会被拷进临时 http 目录，floor 页用
+                            background-image + background-size: cover 铺满
+  --app-url URL             app 场景要加载的页面（只允许配 --scenario smoke|soak）。
+                            默认 http://127.0.0.1:$PORT/?runtime=webview，
+                            与 embed 二进制的 defaultAppURL 一致；用于归因实验
+                            （例如加 query 打开前端的临时开关）。
 EOF
 }
 
@@ -39,6 +51,8 @@ while [[ $# -gt 0 ]]; do
         --out) OUT="${2:?}"; shift 2 ;;
         --scenario) SCENARIO="${2:?}"; shift 2 ;;
         --display) DISPLAY_KIND="${2:?}"; shift 2 ;;
+        --wallpaper) WALLPAPER="${2:?}"; shift 2 ;;
+        --app-url) APP_URL="${2:?--app-url 需要 URL}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -52,6 +66,58 @@ case "$DISPLAY_KIND" in
     auto|mutter|xvfb) ;;
     *) echo "--display 只接受 auto|mutter|xvfb" >&2; exit 2 ;;
 esac
+# floor 载体重载：只认 http|data|空。别的值（如手误 htp）必须报错，
+# 否则会静默退回 data，把「同载体对照」变成不可比的跨载体对照。
+case "${LT_FLOOR_CARRIER:-}" in
+    ""|http|data) ;;
+    *) echo "LT_FLOOR_CARRIER 只接受 http|data|空（实得: ${LT_FLOOR_CARRIER}）" >&2; exit 2 ;;
+esac
+if [[ -n "$WALLPAPER" && "$SCENARIO" != floor ]]; then
+    echo "--wallpaper 只能配 --scenario floor" >&2
+    exit 2
+fi
+if [[ -n "$APP_URL" && "$SCENARIO" == floor ]]; then
+    echo "--app-url 只能配 app 场景（smoke|soak）" >&2
+    exit 2
+fi
+if [[ -n "$APP_URL" && "$APP_URL" != http://* && "$APP_URL" != https://* ]]; then
+    echo "--app-url 需要 http:// 或 https:// 开头的 URL: $APP_URL" >&2
+    exit 2
+fi
+if [[ -z "$APP_URL" ]]; then
+    # 与 neo-src/internal/webview/url_embed.go 的 defaultAppURL 保持一致。
+    APP_URL="http://127.0.0.1:$PORT/?runtime=webview"
+fi
+if [[ -n "$WALLPAPER" ]]; then
+    [[ -f "$WALLPAPER" ]] || { echo "找不到壁纸: $WALLPAPER" >&2; exit 1; }
+    WALLPAPER="$(cd "$(dirname "$WALLPAPER")" && pwd)/$(basename "$WALLPAPER")"
+    WALLPAPER_NAME="$(basename "$WALLPAPER")"
+    WALLPAPER_EXT="${WALLPAPER_NAME##*.}"
+    if [[ "$WALLPAPER_EXT" == "$WALLPAPER_NAME" || -z "$WALLPAPER_EXT" ]]; then
+        echo "--wallpaper 需要带扩展名的图片文件: $WALLPAPER_NAME" >&2
+        exit 1
+    fi
+    # 扩展名会拼进 CSS url('wallpaper.<ext>')，只允许字母数字。带引号/空格
+    # 的扩展名（如 photo.jp'g）会让整条声明失效、壁纸静默不加载。
+    if [[ ! "$WALLPAPER_EXT" =~ ^[A-Za-z0-9]+$ ]]; then
+        echo "--wallpaper 扩展名只允许字母数字（实得: '$WALLPAPER_EXT'）: $WALLPAPER_NAME" >&2
+        exit 1
+    fi
+    # 必须是后端认可的图片扩展名。只查"字母数字"不够：wallpaper.txt /
+    # wallpaper.html 也能 200，但浏览器解不出图 → 壁纸没渲染，这一轮却会
+    # 被记成"带壁纸"数据点（假数据）。列表对齐
+    # neo-src/internal/http/handlers/wallpaper_image.go 的 processWallpaperImage。
+    WALLPAPER_EXT_LC="${WALLPAPER_EXT,,}"
+    case "$WALLPAPER_EXT_LC" in
+        jpg|jpeg|png|webp|gif|svg|bmp) ;;
+        *)
+            echo "--wallpaper 只支持图片扩展名 jpg/jpeg/png/webp/gif/svg/bmp（实得: '$WALLPAPER_EXT'）: $WALLPAPER_NAME" >&2
+            exit 1
+            ;;
+    esac
+    # http 目录里用固定文件名，避免壁纸文件名里的引号/空格破坏 CSS url()。
+    WALLPAPER_SERVED="wallpaper.$WALLPAPER_EXT"
+fi
 
 for bin in curl python3 xdotool ffmpeg; do
     command -v "$bin" >/dev/null 2>&1 || { echo "缺少 $bin" >&2; exit 1; }
@@ -83,6 +149,7 @@ PAGE=app
 FLOOR_URL=""
 FLOOR_SERVER_PID=""
 FLOOR_DIR=""
+FLOOR_CARRIER=""
 
 cleanup() {
     set +e
@@ -106,8 +173,30 @@ trap cleanup EXIT INT TERM
 # 默认用内联 data: URL（webview_go 文档明确支持 data:text/html 导航）；
 # 若某个 WebKitGTK 版本拒绝 data: 顶层导航，启动失败后自动回退到本地
 # http.server 承载同一张 floor 页（临时目录随脚本退出清理）。
+# 带壁纸时必须走 http：图片是独立资源，data: URL 引用不到它。
+floor_page_html() { # floor 页 HTML；壁纸存在时铺成整屏背景
+    local css='html,body{height:100%;margin:0;background:#000;color:#fff}'
+    if [[ -n "$WALLPAPER_SERVED" ]]; then
+        css="html,body{height:100%;margin:0;background:#000;color:#fff}body{background-image:url('$WALLPAPER_SERVED');background-size:cover;background-position:center;background-repeat:no-repeat}"
+    fi
+    printf '<!doctype html><style>%s</style><h1>LT-FLOOR</h1>\n' "$css"
+}
+
+# 自证壁纸真的被加载：python http.server 的访问日志会记下浏览器对
+# wallpaper.<ext> 的 GET。抓到一条 200 就说明 CSS 引用有效且资源可读；
+# 抓不到就不能产出「带壁纸」数据点（否则等于把没加载的图当成有加载）。
+# 日志行形如：127.0.0.1 - - [10/Dec/2026 08:00:00] "GET /wallpaper.jpg HTTP/1.1" 200 -
+wallpaper_was_requested() { # logfile served_name → 0 表示有成功的 200 请求
+    local log=$1 name=$2
+    [[ -f "$log" ]] || return 1
+    grep -Eq "\"GET /${name//./\\.} HTTP/[0-9.]+\" 200 " "$log"
+}
+
 floor_data_url() {
-    printf '%s' 'data:text/html,<style>body{background:%23000;color:%23fff}</style><h1>LT-FLOOR</h1>'
+    local html
+    html=$(floor_page_html)
+    html=${html//#/%23}
+    printf 'data:text/html,%s' "$html"
 }
 
 pick_free_port() {
@@ -121,11 +210,17 @@ PY
 }
 
 start_floor_http_server() {
+    if [[ -n "$FLOOR_SERVER_PID" ]] && kill -0 "$FLOOR_SERVER_PID" 2>/dev/null; then
+        return 0
+    fi
     local port
     port=$(pick_free_port)
+    [[ -n "$FLOOR_DIR" ]] && rm -rf "$FLOOR_DIR"
     FLOOR_DIR=$(mktemp -d)
-    printf '%s\n' '<!doctype html><style>body{background:#000;color:#fff}</style><h1>LT-FLOOR</h1>' \
-        > "$FLOOR_DIR/floor.html"
+    if [[ -n "$WALLPAPER" ]]; then
+        cp "$WALLPAPER" "$FLOOR_DIR/$WALLPAPER_SERVED"
+    fi
+    floor_page_html > "$FLOOR_DIR/floor.html"
     python3 -m http.server "$port" --bind 127.0.0.1 -d "$FLOOR_DIR" >"$OUT/floor-http.log" 2>&1 &
     FLOOR_SERVER_PID=$!
     for _ in $(seq 1 50); do
@@ -138,7 +233,15 @@ start_floor_http_server() {
 
 if [[ "$SCENARIO" == floor ]]; then
     PAGE=floor
-    FLOOR_URL=$(floor_data_url)
+    # LT_FLOOR_CARRIER=http 强制 floor 页走本地 http（默认 data: URL）。
+    # 壁纸版本来就必须走 http；要量「一张壁纸的边际成本」，两侧都用 http 载体。
+    if [[ -n "$WALLPAPER" || "${LT_FLOOR_CARRIER:-auto}" == http ]]; then
+        start_floor_http_server || { echo "floor 页的本地 http 服务启动失败" >&2; exit 1; }
+        FLOOR_CARRIER=http
+    else
+        FLOOR_URL=$(floor_data_url)
+        FLOOR_CARRIER=data
+    fi
 fi
 
 stop_app() {
@@ -161,8 +264,16 @@ stop_app() {
 boot_app() {
     echo "== 启动无头 webview（$DISPLAY_KIND，state=$STATE）"
     rm -f "$STATE/display.env"
+    # floor 场景加载空白页；app 场景加载 --app-url（默认等同生产 URL）。
+    local webview_url
+    if [[ "$SCENARIO" == floor ]]; then
+        webview_url="$FLOOR_URL"
+    else
+        webview_url="$APP_URL"
+    fi
+    echo "webview URL: $webview_url"
     LT_HEADLESS_STATE_DIR="$STATE" \
-        LT_WEBVIEW_URL="$FLOOR_URL" \
+        LT_WEBVIEW_URL="$webview_url" \
         "$ROOT/scripts/webview-headless.sh" --display "$DISPLAY_KIND" --state-dir "$STATE" -- \
         "$BINARY" serve --webview --port "$PORT" --db-path "$STATE/db/little-timer.db" \
         >"$APP_LOG" 2>&1 &
@@ -244,11 +355,17 @@ boot_with_retries() {
 }
 
 if ! boot_with_retries; then
-    if [[ "$SCENARIO" == floor ]]; then
+    if [[ "$SCENARIO" == floor && "$FLOOR_CARRIER" == data ]]; then
         # data: 顶层导航不被接受时的兜底：本地静态服务同一张 floor 页。
         echo "floor 页 data: URL 启动失败，回退到本地 http.server" >&2
-        if start_floor_http_server && boot_with_retries; then
-            :
+        if start_floor_http_server; then
+            FLOOR_CARRIER=http
+            if boot_with_retries; then
+                :
+            else
+                echo "floor 页（data: 与 http 两种方式）都无法启动" >&2
+                exit 1
+            fi
         else
             echo "floor 页（data: 与 http 两种方式）都无法启动" >&2
             exit 1
@@ -401,6 +518,11 @@ if [[ "$SCENARIO" == floor ]]; then
     # 引擎地板：只有冷启动与 idle，没有计时/导航/暂停相位。
     run_phase cold_idle 10
     run_phase idle 20
+    # 带壁纸时必须自证该图真的被请求过，否则这一轮不算「带壁纸」。
+    if [[ -n "$WALLPAPER_SERVED" ]] && ! wallpaper_was_requested "$OUT/floor-http.log" "$WALLPAPER_SERVED"; then
+        echo "--wallpaper 自证失败：$OUT/floor-http.log 里没有对 $WALLPAPER_SERVED 的成功请求，拒绝产出带壁纸数据点" >&2
+        exit 1
+    fi
 else
     if [[ "$SCENARIO" == soak ]]; then
         COLD=15; IDLE=60; TIMER=600; NAV=30; PAUSED=60
@@ -463,9 +585,12 @@ python3 "$ROOT/scripts/memory_report.py" \
     --out "$OUT/metrics.json" \
     --scenario "$SCENARIO" \
     --time-to-ready-ms "$TIME_TO_READY_MS" \
+    --process-breakdown \
     --environment "display=$KIND" \
     --environment "build=webview,embed_ui" \
     --environment "page=$PAGE" \
+    --environment "carrier=${FLOOR_CARRIER:-none}" \
+    --environment "wallpaper=${WALLPAPER_NAME:-none}" \
     --environment "webkit=$WEBKIT_VERSION" \
     --environment "screen=${SCREEN:-unknown}" \
     --environment "window=${WIN_W}x${WIN_H}" \
@@ -488,5 +613,9 @@ if "timer_pss_mb" in s:
     slope_text = "n/a" if slope is None else f"{slope}MB/min"
     line += f" timer_pss={s['timer_pss_mb']}MB timer_cpu={s['timer_cpu_pct']}% slope={slope_text}"
 print(line)
+if "by_process" in s:
+    print("by_process (idle):")
+    for name, p in s["by_process"].items():
+        print(f"  {name:<22}{p['pss_mb']:>10.1f}MB{p['cpu_pct']:>8.1f}%")
 PY
 echo "产物: $OUT"

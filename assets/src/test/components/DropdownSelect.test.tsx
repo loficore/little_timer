@@ -97,4 +97,21 @@ describe("DropdownSelect", () => {
 
     expect(container.firstChild).toBeDefined();
   });
+
+  it("options 内容变化时应该跟着更新（memo 不冻结文案）", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <DropdownSelect value="a" options={[{ value: "a", label: "Alpha" }]} onChange={onChange} />
+    );
+
+    expect(screen.getByText("Alpha")).toBeDefined();
+
+    // 新数组引用 + 新文案：语言切换等场景必须重渲染。
+    rerender(
+      <DropdownSelect value="a" options={[{ value: "a", label: "甲" }]} onChange={onChange} />
+    );
+
+    expect(screen.getByText("甲")).toBeDefined();
+    expect(screen.queryByText("Alpha")).toBeNull();
+  });
 });

@@ -51,25 +51,42 @@ vi.mock("../utils/logger", () => ({
   logPerf: vi.fn(),
 }));
 
-vi.mock("apexcharts", () => ({
-  default: vi.fn(() => ({
-    render: vi.fn().mockResolvedValue(undefined),
-    updateSeries: vi.fn(),
-    updateOptions: vi.fn(),
-    destroy: vi.fn(),
-  })),
-}));
+// 图表库收敛（Task 4）：统计页只剩 chart.js 一套，任何对 apexcharts 的加载都必须失败。
+const apexChartsMock = vi.hoisted(() => ({ loaded: false }));
+
+vi.mock("apexcharts", () => {
+  apexChartsMock.loaded = true;
+  throw new Error("apexcharts should not be loaded");
+});
+
+const chartJsMock = vi.hoisted(() => {
+  const instances: Array<Record<string, any>> = [];
+
+  function ChartMock(this: Record<string, any>, canvas: unknown, config: Record<string, any>) {
+    this.canvas = canvas;
+    this.config = config;
+    this.data = config.data;
+    this.options = config.options;
+    this.update = vi.fn();
+    this.destroy = vi.fn();
+    instances.push(this);
+  }
+
+  ChartMock.register = vi.fn();
+
+  return { instances, Chart: ChartMock, registerables: [] as unknown[] };
+});
 
 vi.mock("chart.js", () => ({
-  Chart: {
-    register: vi.fn(),
-  },
-  registerables: [],
+  Chart: chartJsMock.Chart,
+  registerables: chartJsMock.registerables,
 }));
 
 describe("StatsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    chartJsMock.instances.length = 0;
+    apexChartsMock.loaded = false;
   });
 
   it("应该渲染统计页面", () => {
@@ -167,5 +184,38 @@ describe("StatsPage", () => {
     await waitFor(() => {
       expect(screen.getByText(/0/)).toBeTruthy();
     });
+  });
+
+  it("饼图应该由 chart.js 渲染，且不加载 apexcharts", async () => {
+    const mockHabits = [
+      { id: 1, name: "背单词", color: "#6366f1" },
+      { id: 2, name: "运动", color: "#22c55e" },
+    ];
+    const mockSessions = [
+      { habit_id: 1, duration_seconds: 1500, date: "2024-01-15" },
+      { habit_id: 2, duration_seconds: 900, date: "2024-01-15" },
+    ];
+
+    const { getAPIClient } = await import("../utils/apiClientSingleton");
+    vi.mocked(getAPIClient).mockReturnValue({
+      getHabits: vi.fn().mockResolvedValue(mockHabits),
+      getSessions: vi.fn().mockResolvedValue(mockSessions),
+    });
+
+    render(<StatsPage onBackClick={vi.fn()} />);
+
+    // 饼图走 chart.js 的 doughnut：实例必须在渲染后创建。
+    await waitFor(() => {
+      expect(
+        chartJsMock.instances.some((instance) => instance.config.type === "doughnut"),
+      ).toBe(true);
+    });
+
+    // 依赖收敛：apexcharts 不应被加载（mock 工厂一旦执行就把 loaded 置 true）。
+    expect(apexChartsMock.loaded).toBe(false);
+
+    // 渲染链路无异常：饼图更新失败会走 logError。
+    const { logError } = await import("../utils/logger");
+    expect(vi.mocked(logError)).not.toHaveBeenCalled();
   });
 });

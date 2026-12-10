@@ -3,8 +3,8 @@
 // 协调 migration / health / crud / habit 各子管理器；备份单独放在
 // internal/storage/backup 处理。
 //
-// 数据库文件打开后加固为 0600，且每个连接都启用
-// PRAGMA foreign_keys = ON。
+// 数据库文件打开后加固为 0600。连接级 PRAGMA（外键、WAL、busy_timeout）
+// 全部由 DSN 参数下发，对连接池里每一条连接生效。
 package storage
 
 import (
@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"little-timer/internal/log"
@@ -23,6 +24,19 @@ import (
 // sqliteDriverName 是 `mattn/go-sqlite3` 自注册的名字。保留具名常量是为了
 // 将来换驱动（如纯 Go 的 modernc.org/sqlite）只需改一行。
 const sqliteDriverName = "sqlite3"
+
+// sqliteDSN 构造 mattn/go-sqlite3 的 DSN。
+//
+// 参数对连接池里的**每一条**连接生效 —— 这是让外键等连接级 PRAGMA
+// 不随连接池扩容而失效的唯一方式。
+//
+// DSN 是 URI 形态，路径里的 ? 会被驱动当成参数分隔符、# 会被 SQLite
+// 当成 fragment 起点，% 则是转义引导符。三者必须先按 URI 规则转义，
+// 否则会打开错误的文件（甚至悄悄建出一个新库）。
+func sqliteDSN(dbPath string) string {
+	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(dbPath)
+	return fmt.Sprintf("file:%s?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000", escaped)
+}
 
 // SqliteError 表示 SQLite 管理器可能返回的存储层错误。
 type SqliteError string
@@ -109,11 +123,24 @@ func (m *SqliteManager) Open() error {
 	}
 
 	// 打开 SQLite 文件。
-	db, err := sql.Open(sqliteDriverName, m.dbPath)
+	//
+	// 连接参数走 DSN：mattn/go-sqlite3 在**每条**连接建立时执行这些
+	// PRAGMA。此前用 db.Exec("PRAGMA foreign_keys = ON") 只作用于当时
+	// 借出的那一条物理连接 —— 连接池后续新建的连接外键是 OFF，
+	// tasks / sessions / adoptions 的外键约束会静默失效。
+	//
+	//   _foreign_keys=on   每条连接都开外键
+	//   _journal_mode=WAL  读写不互相阻塞（WAL 是库文件的持久属性）
+	//   _busy_timeout=5000 并发写最多等 5s，而不是立刻报 SQLITE_BUSY
+	db, err := sql.Open(sqliteDriverName, sqliteDSN(m.dbPath))
 	if err != nil {
 		log.Error("storage.open failed", "db_path", m.dbPath, "error", err.Error())
 		return fmt.Errorf("%w: %w", ErrDatabaseOpenFailed, err)
 	}
+	// SQLite 是单写者模型：连接数不必大。上限同时限制了连接池的总
+	// page cache 占用（每连接约 2 MB 默认值）。
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
 	// Ping 强制真正建连，这样在我们尝试 chmod 之前文件已落盘。
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
@@ -125,13 +152,6 @@ func (m *SqliteManager) Open() error {
 	if err := os.Chmod(m.dbPath, 0o600); err != nil {
 		// 不致命但值得暴露 —— 这是安全步骤。警告走共享 logger。
 		log.Warn("storage.chmod", "db_path", m.dbPath, "error", err.Error())
-	}
-
-	// 每个连接都启用外键。
-	if _, err := db.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
-		_ = db.Close()
-		log.Error("storage.open failed", "db_path", m.dbPath, "error", err.Error())
-		return fmt.Errorf("%w: pragma foreign_keys: %w", ErrDatabaseOpenFailed, err)
 	}
 
 	m.db = db

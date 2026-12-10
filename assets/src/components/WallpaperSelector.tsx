@@ -7,7 +7,7 @@ import { useState, useEffect } from "preact/hooks";
 import type { FunctionalComponent } from "preact";
 import { t } from "../utils/i18n";
 import { getAPIClient } from "../utils/apiClientSingleton";
-import { WALLPAPER_FALLBACK_GRADIENT, WALLPAPER_LOCAL_PREFIX, resolveWallpaperUrl } from "../utils/constants";
+import { WALLPAPER_FALLBACK_GRADIENT, WALLPAPER_LOCAL_PREFIX, resolveWallpaperUrl, wallpaperThumbUrl } from "../utils/constants";
 
 interface WallpaperSelectorProps {
   /** 当前壁纸值（渐变/颜色/图片 URL） */
@@ -257,9 +257,15 @@ export const WallpaperSelector: FunctionalComponent<WallpaperSelectorProps> = ({
               ) : (
                 <img
                   data-testid="selector-preview-img"
+                  // 预览是"通栏 h-20"（桌面约 416 CSS px 宽 → 832 device px），
+                  // 缩略图的短边上限 512 覆盖不住这个宽度，按短边缩会放大 1.6×；
+                  // 这里保持原图（与 WallpaperModal 的 h-40 大预览同一取舍），
+                  // 只有网格格子走缩略图。
                   src={resolveWallpaperUrl(value)}
                   alt={t("modal.preview")}
                   className="w-full h-full object-cover"
+                  loading="lazy"
+                  decoding="async"
                   onError={() => setPreviewFailed(true)}
                 />
               )}
@@ -280,9 +286,14 @@ export const WallpaperSelector: FunctionalComponent<WallpaperSelectorProps> = ({
                     onClick={() => handleSelectLocal(img.name)}
                   >
                     <img
-                      src={`/api/wallpapers/${img.name}`}
+                      // h-16（64 CSS px）三列格子：桌面格子约 133 CSS px 宽 →
+                      // 266 device px（DPR 2）。size 是缩略图要覆盖的方框边长，
+                      // 取 288 保证短边（竖图的宽度）不被放大。
+                      src={wallpaperThumbUrl(img.name, 288)}
                       alt={img.name}
                       className="w-full h-16 object-cover"
+                      loading="lazy"
+                      decoding="async"
                     />
                   </div>
                 ))}

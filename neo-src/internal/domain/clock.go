@@ -301,10 +301,25 @@ func NewClockManager(cfg ClockTaskConfig) *ClockManager {
 // Init 为兼容规范生命周期的空操作，实际构造在 NewClockManager 中完成。
 func (m *ClockManager) Init() {}
 
-// Update 返回当前 ClockState 的指针，仅供只读检查使用。
-// 指针只在下一次 HandleEvent 调用前有效；需要稳定视图请把字段拷出。
-// 并发场景下的调用方必须自己持有 m.mu —— Update 不会把锁随指针交还。
-func (m *ClockManager) Update() *ClockState { return &m.state }
+// Update 返回当前状态的一份快照。并发安全：读方拿到的是一致的一帧，
+// 不会看到写了一半的状态，也不会通过指针改到内部状态。
+// 返回指针而非值，是为了让既有调用点（buildStateResponse(*domain.ClockState)、
+// Update().GetElapsedSeconds() 等指针接收者方法）不必改。
+func (m *ClockManager) Update() *ClockState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := ClockState{Mode: m.state.Mode}
+	// CountdownState / StopwatchState 全是标量字段，拷贝结构体即深拷贝。
+	if c := m.state.Countdown; c != nil {
+		cc := *c
+		out.Countdown = &cc
+	}
+	if w := m.state.Stopwatch; w != nil {
+		ww := *w
+		out.Stopwatch = &ww
+	}
+	return &out
+}
 
 // Deinit 关闭事件通道，使用 sync.Once 保证可安全重复调用。
 // 测试可以不带 `defer Deinit()` 手动关闭通道。

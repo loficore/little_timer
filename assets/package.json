@@ -21,15 +21,13 @@
   },
   "dependencies": {
     "@heroicons/react": "^2.2.0",
-    "apexcharts": "^5.10.4",
     "chart.js": "^4.5.1",
     "daisyui": "^5.5.19",
-    "preact": "^10.28.2",
-    "toml": "^4.1.1"
+    "preact": "^10.28.2"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
-    "@playwright/test": "^1.55.0",
+    "@playwright/test": "^1.65.1",
     "@preact/preset-vite": "^2.10.2",
     "@tailwindcss/postcss": "^4.1.18",
     "@tailwindcss/vite": "^4.1.18",

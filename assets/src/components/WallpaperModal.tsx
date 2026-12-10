@@ -7,7 +7,7 @@ import { useState, useEffect } from "preact/hooks";
 import type { FunctionalComponent } from "preact";
 import { t } from "../utils/i18n";
 import { getAPIClient } from "../utils/apiClientSingleton";
-import { WALLPAPER_FALLBACK_GRADIENT, WALLPAPER_LOCAL_PREFIX, resolveWallpaperUrl } from "../utils/constants";
+import { WALLPAPER_FALLBACK_GRADIENT, WALLPAPER_LOCAL_PREFIX, resolveWallpaperUrl, wallpaperThumbUrl } from "../utils/constants";
 import { CloseIcon } from "../utils/icons";
 
 interface WallpaperModalProps {
@@ -325,9 +325,11 @@ export const WallpaperModal: FunctionalComponent<WallpaperModalProps> = ({
                         onClick={() => handleSelectLocal(img.name)}
                       >
                         <img
-                          src={`/api/wallpapers/${img.name}`}
+                          src={wallpaperThumbUrl(img.name)}
                           alt={img.name}
                           className="w-full h-16 object-cover"
+                          loading="lazy"
+                          decoding="async"
                         />
                       </div>
                     ))}

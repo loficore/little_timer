@@ -30,8 +30,11 @@ if [ "$PACKAGE_ONLY" = "false" ]; then
     pnpm run build
     cd ..
 
-    # 同步到 Go embed 路径
-    cp assets/dist/index.html neo-src/cmd/server/assets/index.html
+    # 同步到 Go embed 路径（index.html + fonts + audio + 可选 i18n）。
+    # 不能只 cp index.html：音频已不再内联进 index.html，而是按 /audio/*.mp3
+    # 绝对路径加载、字体同理，Android 的 UI 全部来自 //go:embed all:assets
+    # (main_android.go)，漏拷会变成 404 → 完成提示音静默丢失。
+    bash "$SCRIPT_DIR/stage-embedded-ui.sh"
 
     # 确保 runtime.js 注入存在 (幂等: 只加一次)
     if ! grep -q 'src="/wails/runtime.js"' neo-src/cmd/server/assets/index.html; then

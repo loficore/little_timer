@@ -44,11 +44,8 @@ const formatUnknownError = (value: unknown): string => {
 };
 
 /**
- * 图片壁纸探测结果缓存：URL → 是否可加载。
- * 同一图片在切换页面/设置时不会被重复探测。
+ * 应用根组件：页面路由、全局错误提示与全局壁纸应用。
  */
-const probeCache = new Map<string, boolean>();
-
 export const App = () => {
   const [rawPage, setPage] = useState<Page>("timer");
   // 当前页能力被收回时回退到计时页：不在受限平台上渲染不可用的页面。
@@ -109,6 +106,7 @@ export const App = () => {
 
     if (!wp) {
       html.style.background = "";
+      html.style.backgroundColor = "";
       html.style.backgroundImage = "";
       html.style.backgroundSize = "";
       html.style.backgroundPosition = "";
@@ -126,64 +124,26 @@ export const App = () => {
       return;
     }
 
-    // 图片壁纸：先探测可加载性，加载失败时优雅降级为回退渐变。
+    // 图片壁纸：直接设 background-image，不再用 new Image() 预探测一遍
+    // （那次探测会额外解码一份位图）。两层背景：图片在上、回退渐变在下 ——
+    // 图片 404 时由渐变层兜底（不会出现白屏/闪黑），background-color 再兜
+    // 一层底色。整页不滚动，attachment 用 scroll 即少一层合成。
     const imgUrl = resolveWallpaperUrl(wp);
-    let cancelled = false;
-
-    const applyImage = () => {
-      html.style.background = "";
-      html.style.backgroundImage = `url(${imgUrl})`;
-      html.style.backgroundSize = "cover";
-      html.style.backgroundPosition = "center";
-      html.style.backgroundAttachment = "fixed";
-    };
-
-    const applyFallback = () => {
-      html.style.backgroundImage = "";
-      html.style.background = WALLPAPER_FALLBACK_GRADIENT;
-    };
-
-    const cached = probeCache.get(imgUrl);
-    if (cached !== undefined) {
-      if (cached) {
-        applyImage();
-      } else {
-        applyFallback();
-      }
-      try {
-        localStorage.setItem("global_wallpaper", wp);
-      } catch {
-      }
-      return;
+    // 兜底底色取当前主题的 --bg-primary（浏览器里解析成具体色值）；解析不到
+    // 时退回 var() 引用，交给样式表兜。
+    const fallbackColor = getComputedStyle(html)
+      .getPropertyValue("--bg-primary")
+      .trim();
+    html.style.background = "";
+    html.style.backgroundColor = fallbackColor || "var(--bg-primary)";
+    html.style.backgroundImage = `url(${imgUrl}), ${WALLPAPER_FALLBACK_GRADIENT}`;
+    html.style.backgroundSize = "cover";
+    html.style.backgroundPosition = "center";
+    html.style.backgroundAttachment = "scroll";
+    try {
+      localStorage.setItem("global_wallpaper", wp);
+    } catch {
     }
-
-    const probe = new Image();
-    probe.onload = () => {
-      if (cancelled) return;
-      probeCache.set(imgUrl, true);
-      applyImage();
-      try {
-        localStorage.setItem("global_wallpaper", wp);
-      } catch {
-      }
-    };
-    probe.onerror = () => {
-      if (cancelled) return;
-      probeCache.set(imgUrl, false);
-      applyFallback();
-      try {
-        localStorage.setItem("global_wallpaper", wp);
-      } catch {
-      }
-    };
-    probe.src = imgUrl;
-
-    return () => {
-      cancelled = true;
-      probe.onload = null;
-      probe.onerror = null;
-      probe.src = "";
-    };
   }, [settings.wallpaper]);
 
   const handleWallpaperChange = useCallback((wallpaper: string) => {

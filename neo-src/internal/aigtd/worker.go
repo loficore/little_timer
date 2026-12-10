@@ -43,13 +43,24 @@ const maxJobAttempts = 3
 // reclaimThresholdSeconds 是 running 卡死判定的超时阈值。
 const reclaimThresholdSeconds = 300
 
-// idlePollInterval 是 worker 空轮询间隔。
+// idlePollInterval 是 worker 空转的最小轮询间隔(有 job 时保持该活跃节奏)。
 const idlePollInterval = 200 * time.Millisecond
+
+// maxIdlePollInterval 是空队列退避的上限。空转时 200ms → 400ms → … → 2s,
+// 避免对 ai_jobs 发起无谓写事务(见 PeekNextQueuedJob)。
+const maxIdlePollInterval = 2 * time.Second
+
+// jobQueue 是 worker 取值所需的窄接口,便于测试注入 spy。
+type jobQueue interface {
+	PeekNextQueuedJob() (*domain.AIJobRow, error)
+	ClaimNextQueuedJob() (*domain.AIJobRow, error)
+}
 
 // WorkerPool 从 ai_jobs 队列里取任务,调用 Provider 拆解,把结果写回 tasks。
 // 线程安全,可启停。
 type WorkerPool struct {
 	aiTasks  *storage.AITasksCrud
+	queue    jobQueue
 	settings SettingsGetter
 	maxConc  int
 	factory  ProviderFactory
@@ -63,11 +74,18 @@ type WorkerPool struct {
 // NewWorkerPool 构造 WorkerPool。Provider 工厂默认构造真实 HTTP 客户端;
 // 测试可在 Start 前调用 SetProviderFactory 替换。
 func NewWorkerPool(aiTasks *storage.AITasksCrud, s SettingsGetter, maxConc int) *WorkerPool {
+	return newWorkerPool(aiTasks, aiTasks, s, maxConc)
+}
+
+// newWorkerPool 是包内构造函数,允许测试注入自定义 queue(aiTasks 可为 nil,
+// 此时 Start 跳过 reclaim)。
+func newWorkerPool(queue jobQueue, aiTasks *storage.AITasksCrud, s SettingsGetter, maxConc int) *WorkerPool {
 	if maxConc <= 0 {
 		maxConc = 2
 	}
 	return &WorkerPool{
 		aiTasks:  aiTasks,
+		queue:    queue,
 		settings: s,
 		maxConc:  maxConc,
 		factory:  defaultProviderFactory,
@@ -85,10 +103,12 @@ func (w *WorkerPool) Start(ctx context.Context) {
 	}
 	w.started = true
 
-	if n, err := w.aiTasks.ReclaimStuckRunningJobs(reclaimThresholdSeconds); err != nil {
-		log.Warn("worker.reclaim failed", "error", err.Error())
-	} else if n > 0 {
-		log.Info("worker.reclaimed", "count", n)
+	if w.aiTasks != nil {
+		if n, err := w.aiTasks.ReclaimStuckRunningJobs(reclaimThresholdSeconds); err != nil {
+			log.Warn("worker.reclaim failed", "error", err.Error())
+		} else if n > 0 {
+			log.Info("worker.reclaimed", "count", n)
+		}
 	}
 
 	w.wg.Add(w.maxConc)
@@ -105,8 +125,7 @@ func (w *WorkerPool) Wait() { w.wg.Wait() }
 
 func (w *WorkerPool) loop(ctx context.Context) {
 	defer w.wg.Done()
-	ticker := time.NewTicker(idlePollInterval)
-	defer ticker.Stop()
+	wait := idlePollInterval
 	for {
 		select {
 		case <-ctx.Done():
@@ -116,23 +135,66 @@ func (w *WorkerPool) loop(ctx context.Context) {
 		default:
 		}
 
-		job, err := w.aiTasks.ClaimNextQueuedJob()
+		// 先只读探测:空队列时不发起任何写事务(ClaimNextQueuedJob 的
+		// UPDATE...RETURNING 即便 0 行命中也要拿写锁)。
+		job, err := w.queue.PeekNextQueuedJob()
 		if err != nil {
-			log.Warn("worker.claim failed", "error", err.Error())
+			log.Warn("worker.peek failed", "error", err.Error())
+			if !w.wait(ctx, wait) {
+				return
+			}
+			wait = nextIdleWait(wait)
+			continue
 		}
 		if job == nil {
-			select {
-			case <-ctx.Done():
+			if !w.wait(ctx, wait) {
 				return
-			case <-w.stopCh:
-				return
-			case <-ticker.C:
 			}
+			wait = nextIdleWait(wait)
 			continue
 		}
 
-		w.process(ctx, *job)
+		claimed, err := w.queue.ClaimNextQueuedJob()
+		if err != nil {
+			log.Warn("worker.claim failed", "error", err.Error())
+			if !w.wait(ctx, wait) {
+				return
+			}
+			wait = nextIdleWait(wait)
+			continue
+		}
+		if claimed == nil {
+			// 被其他 worker 抢先 claim,继续探测。
+			continue
+		}
+
+		// 有活干时保持活跃轮询节奏。
+		wait = idlePollInterval
+		w.process(ctx, *claimed)
 	}
+}
+
+// wait 等待 d,期间响应 ctx 取消与 Stop。返回 false 表示应退出。
+func (w *WorkerPool) wait(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-w.stopCh:
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// nextIdleWait 返回下一档退避间隔,上限 maxIdlePollInterval。
+func nextIdleWait(d time.Duration) time.Duration {
+	d *= 2
+	if d > maxIdlePollInterval {
+		return maxIdlePollInterval
+	}
+	return d
 }
 
 func (w *WorkerPool) process(ctx context.Context, job domain.AIJobRow) {

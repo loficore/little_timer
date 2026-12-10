@@ -49,6 +49,8 @@ jobs:
         working-directory: assets
       - run: pnpm run validate:i18n
         working-directory: assets
+      - run: pnpm run lint:i18n
+        working-directory: assets
       - run: pnpm run build
         working-directory: assets
       - run: pnpm run build:check

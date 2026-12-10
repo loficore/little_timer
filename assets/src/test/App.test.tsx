@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/preact";
 import type { ComponentChildren } from "preact";
 import type { PlatformCapabilities } from "../utils/platformApi";
+import { resolveWallpaperUrl } from "../utils/constants";
 import { App } from "../App";
 
 const mocks = vi.hoisted(() => ({
@@ -149,13 +150,6 @@ describe("App", () => {
         imageInstances.push(this);
       }
     });
-  };
-
-  const fireImageLoad = (idx = 0) => {
-    imageInstances[idx]?.onload?.();
-  };
-  const fireImageError = (idx = 0) => {
-    imageInstances[idx]?.onerror?.();
   };
 
   beforeEach(() => {
@@ -344,11 +338,15 @@ describe("App", () => {
     });
   });
 
-  describe("全局壁纸图片预探测", () => {
+  describe("全局壁纸图片背景", () => {
     const GRADIENT = "linear-gradient(135deg, #ff0000 0%, #0000ff 100%)";
+    // 测试环境不加载 base.css，手动注入主题色变量，模拟浏览器解析 --bg-primary。
+    const FALLBACK_BG = "#121212";
+    const FALLBACK_BG_RESOLVED = "rgb(18, 18, 18)";
 
     // 每个测试都用新组件渲染：壁纸设置经由 getSettings 异步加载
     const renderWithWallpaper = async (wp: string) => {
+      document.documentElement.style.setProperty("--bg-primary", FALLBACK_BG);
       mocks.serverWallpaper = wp;
       render(<App />);
       await waitFor(() => {
@@ -356,40 +354,41 @@ describe("App", () => {
       });
     };
 
-    const waitForImageProbe = async () => {
-      await waitFor(() => {
-        expect(imageInstances.length).toBeGreaterThan(0);
-      });
-    };
-
-    it("图片壁纸 onload 成功后应用图片背景", async () => {
+    it("图片壁纸直接应用，不做 new Image() 预探测", async () => {
       await renderWithWallpaper("local:photo.jpg");
-      await waitForImageProbe();
-
-      fireImageLoad(0);
 
       await waitFor(() => {
-        expect(document.documentElement.style.backgroundImage).toBe(
-          "url(/api/wallpapers/photo.jpg)"
+        expect(vi.mocked(resolveWallpaperUrl)).toHaveBeenCalledWith(
+          "local:photo.jpg"
         );
       });
+      // jsdom 的 CSS 解析器不支持多层/渐变 background-image（会整体丢弃），
+      // 所以这里不断言 backgroundImage 的值；改为断言关键可观察行为。
       expect(document.documentElement.style.backgroundSize).toBe("cover");
       expect(document.documentElement.style.backgroundPosition).toBe("center");
-      expect(document.documentElement.style.backgroundAttachment).toBe("fixed");
+      // 整页不滚动，attachment 用 scroll（少一层合成）。
+      expect(document.documentElement.style.backgroundAttachment).toBe("scroll");
+      // 兜底的底色：取当前主题的 --bg-primary。
+      expect(document.documentElement.style.backgroundColor).toBe(
+        FALLBACK_BG_RESOLVED
+      );
+      // 不再有探测用的 Image 实例。
+      expect(imageInstances.length).toBe(0);
     });
 
-    it("图片壁纸 onerror 后优雅降级为回退渐变", async () => {
+    it("图片壁纸不再有「探测失败 → 回退渐变」分支，兜底由背景层承担", async () => {
       await renderWithWallpaper("local:broken.jpg");
-      await waitForImageProbe();
-
-      fireImageError(0);
 
       await waitFor(() => {
-        expect(document.documentElement.style.backgroundImage).toBe("");
+        expect(vi.mocked(resolveWallpaperUrl)).toHaveBeenCalledWith(
+          "local:broken.jpg"
+        );
       });
-      expect(document.documentElement.style.backgroundSize).toBe("");
-      expect(document.documentElement.style.backgroundPosition).toBe("");
-      expect(document.documentElement.style.backgroundAttachment).toBe("");
+      expect(document.documentElement.style.backgroundColor).toBe(
+        FALLBACK_BG_RESOLVED
+      );
+      expect(document.documentElement.style.backgroundAttachment).toBe("scroll");
+      expect(imageInstances.length).toBe(0);
     });
 
     it("渐变/纯色壁纸不探测，直接应用", async () => {
@@ -403,26 +402,25 @@ describe("App", () => {
       expect(document.documentElement.style.backgroundSize).toBe("");
     });
 
-    it("同 URL 图片探测结果缓存，避免重复探测", async () => {
+    it("没有探测缓存：重新渲染直接再次应用背景", async () => {
       await renderWithWallpaper("local:cached.jpg");
-      await waitForImageProbe();
-      fireImageLoad(0);
+
       await waitFor(() => {
-        expect(document.documentElement.style.backgroundImage).toBe(
-          "url(/api/wallpapers/cached.jpg)"
+        expect(vi.mocked(resolveWallpaperUrl)).toHaveBeenCalledWith(
+          "local:cached.jpg"
         );
       });
-      expect(imageInstances.length).toBe(1);
 
       cleanup();
+      vi.mocked(resolveWallpaperUrl).mockClear();
       mocks.serverWallpaper = "local:cached.jpg";
       render(<App />);
       await waitFor(() => {
-        expect(document.documentElement.style.backgroundImage).toBe(
-          "url(/api/wallpapers/cached.jpg)"
+        expect(vi.mocked(resolveWallpaperUrl)).toHaveBeenCalledWith(
+          "local:cached.jpg"
         );
       });
-      expect(imageInstances.length).toBe(1);
+      expect(imageInstances.length).toBe(0);
     });
   });
 });

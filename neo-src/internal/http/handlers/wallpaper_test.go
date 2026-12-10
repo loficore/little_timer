@@ -229,11 +229,11 @@ func TestHandleWallpaperUpload_InvalidImage(t *testing.T) {
 	}
 }
 
-// TestHandleWallpaperUpload_Resize 验证长边 >2560px 的图片被缩小。
+// TestHandleWallpaperUpload_Resize 验证长边 >1920px 的图片被缩小。
 func TestHandleWallpaperUpload_Resize(t *testing.T) {
 	a, wallpaperDir := newWallpaperTestApp(t)
 
-	// 4000×3000 PNG —— 长边 4000 > 2560，应缩放到 2560×1920。
+	// 4000×3000 PNG —— 长边 4000 > 1920，应缩放到 1920×1440。
 	pngData := createTestPNG(t, 4000, 3000)
 
 	body := &bytes.Buffer{}
@@ -269,12 +269,12 @@ func TestHandleWallpaperUpload_Resize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode saved image: %v", err)
 	}
-	if cfg.Width > 2560 || cfg.Height > 2560 {
-		t.Errorf("expected dimensions ≤2560, got %d×%d", cfg.Width, cfg.Height)
+	if cfg.Width > 1920 || cfg.Height > 1920 {
+		t.Errorf("expected dimensions ≤1920, got %d×%d", cfg.Width, cfg.Height)
 	}
-	// 长边应恰好是 2560（或至少接近，允许微小取整误差）。
-	if cfg.Width != 2560 && cfg.Height != 2560 {
-		t.Errorf("expected long edge 2560, got %d×%d", cfg.Width, cfg.Height)
+	// 长边应恰好是 1920（或至少接近，允许微小取整误差）。
+	if cfg.Width != 1920 && cfg.Height != 1920 {
+		t.Errorf("expected long edge 1920, got %d×%d", cfg.Width, cfg.Height)
 	}
 }
 
@@ -861,7 +861,7 @@ func TestProcessWallpaperImage_JPEG(t *testing.T) {
 }
 
 func TestProcessWallpaperImage_Resize(t *testing.T) {
-	// 4000×3000 —— 长边 4000，应缩放到 2560×1920。
+	// 4000×3000 —— 长边 4000，应缩放到 1920×1440。
 	pngData := createTestPNG(t, 4000, 3000)
 	out, outExt, err := processWallpaperImage(bytes.NewReader(pngData), ".png")
 	if err != nil {
@@ -874,8 +874,26 @@ func TestProcessWallpaperImage_Resize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode output: %v", err)
 	}
-	if cfg.Width != 2560 || cfg.Height != 1920 {
-		t.Errorf("expected 2560×1920, got %d×%d", cfg.Width, cfg.Height)
+	if cfg.Width != 1920 || cfg.Height != 1440 {
+		t.Errorf("expected 1920×1440, got %d×%d", cfg.Width, cfg.Height)
+	}
+}
+
+func TestProcessWallpaperImage_ScalesDownTo1920(t *testing.T) {
+	// 造一张 3000x1000 的 PNG
+	img := image.NewRGBA(image.Rect(0, 0, 3000, 1000))
+	var buf bytes.Buffer
+	png.Encode(&buf, img)
+	out, _, err := processWallpaperImage(bytes.NewReader(buf.Bytes()), ".png")
+	if err != nil {
+		t.Fatalf("processWallpaperImage: %v", err)
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(out))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if cfg.Width != 1920 {
+		t.Fatalf("width = %d, want 1920", cfg.Width)
 	}
 }
 

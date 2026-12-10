@@ -66,6 +66,12 @@ case "$DISPLAY_KIND" in
     auto|mutter|xvfb) ;;
     *) echo "--display 只接受 auto|mutter|xvfb" >&2; exit 2 ;;
 esac
+# floor 载体重载：只认 http|data|空。别的值（如手误 htp）必须报错，
+# 否则会静默退回 data，把「同载体对照」变成不可比的跨载体对照。
+case "${LT_FLOOR_CARRIER:-}" in
+    ""|http|data) ;;
+    *) echo "LT_FLOOR_CARRIER 只接受 http|data|空（实得: ${LT_FLOOR_CARRIER}）" >&2; exit 2 ;;
+esac
 if [[ -n "$WALLPAPER" && "$SCENARIO" != floor ]]; then
     echo "--wallpaper 只能配 --scenario floor" >&2
     exit 2
@@ -89,6 +95,12 @@ if [[ -n "$WALLPAPER" ]]; then
     WALLPAPER_EXT="${WALLPAPER_NAME##*.}"
     if [[ "$WALLPAPER_EXT" == "$WALLPAPER_NAME" || -z "$WALLPAPER_EXT" ]]; then
         echo "--wallpaper 需要带扩展名的图片文件: $WALLPAPER_NAME" >&2
+        exit 1
+    fi
+    # 扩展名会拼进 CSS url('wallpaper.<ext>')，只允许字母数字。带引号/空格
+    # 的扩展名（如 photo.jp'g）会让整条声明失效、壁纸静默不加载。
+    if [[ ! "$WALLPAPER_EXT" =~ ^[A-Za-z0-9]+$ ]]; then
+        echo "--wallpaper 扩展名只允许字母数字（实得: '$WALLPAPER_EXT'）: $WALLPAPER_NAME" >&2
         exit 1
     fi
     # http 目录里用固定文件名，避免壁纸文件名里的引号/空格破坏 CSS url()。
@@ -156,6 +168,16 @@ floor_page_html() { # floor 页 HTML；壁纸存在时铺成整屏背景
         css="html,body{height:100%;margin:0;background:#000;color:#fff}body{background-image:url('$WALLPAPER_SERVED');background-size:cover;background-position:center;background-repeat:no-repeat}"
     fi
     printf '<!doctype html><style>%s</style><h1>LT-FLOOR</h1>\n' "$css"
+}
+
+# 自证壁纸真的被加载：python http.server 的访问日志会记下浏览器对
+# wallpaper.<ext> 的 GET。抓到一条 200 就说明 CSS 引用有效且资源可读；
+# 抓不到就不能产出「带壁纸」数据点（否则等于把没加载的图当成有加载）。
+# 日志行形如：127.0.0.1 - - [10/Dec/2026 08:00:00] "GET /wallpaper.jpg HTTP/1.1" 200 -
+wallpaper_was_requested() { # logfile served_name → 0 表示有成功的 200 请求
+    local log=$1 name=$2
+    [[ -f "$log" ]] || return 1
+    grep -Eq "\"GET /${name//./\\.} HTTP/[0-9.]+\" 200 " "$log"
 }
 
 floor_data_url() {
@@ -484,6 +506,11 @@ if [[ "$SCENARIO" == floor ]]; then
     # 引擎地板：只有冷启动与 idle，没有计时/导航/暂停相位。
     run_phase cold_idle 10
     run_phase idle 20
+    # 带壁纸时必须自证该图真的被请求过，否则这一轮不算「带壁纸」。
+    if [[ -n "$WALLPAPER_SERVED" ]] && ! wallpaper_was_requested "$OUT/floor-http.log" "$WALLPAPER_SERVED"; then
+        echo "--wallpaper 自证失败：$OUT/floor-http.log 里没有对 $WALLPAPER_SERVED 的成功请求，拒绝产出带壁纸数据点" >&2
+        exit 1
+    fi
 else
     if [[ "$SCENARIO" == soak ]]; then
         COLD=15; IDLE=60; TIMER=600; NAV=30; PAUSED=60

@@ -103,6 +103,18 @@ if [[ -n "$WALLPAPER" ]]; then
         echo "--wallpaper 扩展名只允许字母数字（实得: '$WALLPAPER_EXT'）: $WALLPAPER_NAME" >&2
         exit 1
     fi
+    # 必须是后端认可的图片扩展名。只查"字母数字"不够：wallpaper.txt /
+    # wallpaper.html 也能 200，但浏览器解不出图 → 壁纸没渲染，这一轮却会
+    # 被记成"带壁纸"数据点（假数据）。列表对齐
+    # neo-src/internal/http/handlers/wallpaper_image.go 的 processWallpaperImage。
+    WALLPAPER_EXT_LC="${WALLPAPER_EXT,,}"
+    case "$WALLPAPER_EXT_LC" in
+        jpg|jpeg|png|webp|gif|svg|bmp) ;;
+        *)
+            echo "--wallpaper 只支持图片扩展名 jpg/jpeg/png/webp/gif/svg/bmp（实得: '$WALLPAPER_EXT'）: $WALLPAPER_NAME" >&2
+            exit 1
+            ;;
+    esac
     # http 目录里用固定文件名，避免壁纸文件名里的引号/空格破坏 CSS url()。
     WALLPAPER_SERVED="wallpaper.$WALLPAPER_EXT"
 fi

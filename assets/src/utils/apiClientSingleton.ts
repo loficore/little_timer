@@ -18,11 +18,9 @@
 
 import { APIClient } from "./apiClient";
 import { DEFAULT_API_URL } from "../utils/constants";
-import { capabilities } from "./platformApi";
+import { capabilities, isAndroid } from "./platformApi";
 import type { PlatformApi } from "./platformApi";
 import type { TimerState, Settings } from "../types/api";
-
-const isAndroid = typeof window !== "undefined" && !!(window as any).wails;
 
 /** 每日梳理能力（GitHub issue #41 的绑定补齐），兼容既有调用点。 */
 export const supportsDailySweep = capabilities.dailySweep;

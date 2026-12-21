@@ -46,11 +46,12 @@ import type {
   TaskDTO,
   TestConnectionResult,
 } from "../types/aigtd";
-import { UnsupportedOnPlatformError, type PlatformApi, type TaskScoresPatch } from "./platformApi";
+import { UnsupportedOnPlatformError, isAndroid, type PlatformApi, type TaskScoresPatch } from "./platformApi";
 
 /* eslint-disable @typescript-eslint/require-await */
-// 检测 Android：Wails v3 在 Android 上会设置 window.wails
-const isAndroid = typeof window !== "undefined" && !!(window as any).wails;
+// Android 检测的唯一来源是 platformApi 的 isAndroid（模块级常量，读一次即固定）。
+// 三个平台入口（apiClientSingleton / platformApi / wailsApiClient）共用同一个判定，
+// 免得三处各写一份 window.wails 探测而漂移。
 
 // 仅在 Android 运行时懒加载 Wails 绑定。
 let _bindings: {
@@ -715,10 +716,12 @@ export class WailsAPIClient implements PlatformApi {
   }
 
   /**
-   * 重置凭据（Android 未实现）。
+   * 重置凭据：删除并重建主密钥、清空全部已保存凭据（安卓走 Wails 绑定，
+   * 与桌面 HTTP 的 POST /api/credentials/reset 共用同一份 app 层实现）。
    */
   async resetCredentials(): Promise<void> {
-    return this.unsupported("凭据管理");
+    const BS = await this._b('BackupService');
+    await BS.ResetCredentials();
   }
 
   /**

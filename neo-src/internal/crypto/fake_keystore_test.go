@@ -38,6 +38,13 @@ type fakeKeystore struct {
 
 	// unsealNoVerify 打开后 Unseal 不校验 tag,恒返回原 blob。
 	unsealNoVerify bool
+
+	// ensureCalls 统计 EnsureMasterKey 的调用次数,用来断言"写入路径
+	// 按需建主密钥"与"载入失败态绝不建 key"。
+	ensureCalls int
+
+	// sealErr 非 nil 时 Seal 直接返回它,模拟"密钥环在但写不进去"。
+	sealErr error
 }
 
 // 编译期断言:替身既满足完整 keystore.Keystore(与真实后端同形状),
@@ -69,6 +76,7 @@ func (f *fakeKeystore) Name() string { return "fake" }
 func (f *fakeKeystore) Available() error { return nil }
 
 func (f *fakeKeystore) EnsureMasterKey() error {
+	f.ensureCalls++
 	if _, ok := f.items[fakeMasterKeyItem]; !ok {
 		f.items[fakeMasterKeyItem] = crypto.GenerateKey()
 	}
@@ -84,6 +92,9 @@ func (f *fakeKeystore) HasMasterKey() (bool, error) {
 }
 
 func (f *fakeKeystore) Seal(plaintext []byte) ([]byte, error) {
+	if f.sealErr != nil {
+		return nil, f.sealErr
+	}
 	key, ok := f.items[fakeMasterKeyItem]
 	if !ok {
 		return nil, fmt.Errorf("%w: fake master key 不存在", keystore.ErrNotFound)

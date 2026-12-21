@@ -415,10 +415,10 @@ func TestV2ErrKeystoreUnavailableIsChainable(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "secret.db")
 		f := newFakeKeystore(t)
+		// 密钥在,但写不进去(与"密钥缺失"是两回事:后者会被写入路径
+		// 自动补建,不再走 Seal 失败分支)。
+		f.sealErr = fmt.Errorf("%w: 模拟密钥环写不进去", keystore.ErrNotFound)
 		store := crypto.NewSecretStorage(path, f) // 文件不存在:loadFailure == nil
-		if err := f.DeleteMasterKey(); err != nil {
-			t.Fatalf("DeleteMasterKey: %v", err)
-		}
 		err := store.Store([]byte("k"), []byte("v"))
 		if !errors.Is(err, crypto.ErrKeystoreUnavailable) {
 			t.Fatalf("Store = %v, want 可链到 ErrKeystoreUnavailable", err)
@@ -652,4 +652,55 @@ func TestReset_IdempotentAndInMemoryMode(t *testing.T) {
 			t.Fatalf("Reset 后 Store = %v, want 成功", err)
 		}
 	})
+}
+
+// TestStore_EnsuresMasterKeyBeforeSealing —— 写入路径必须按需确保主密钥存在。
+//
+// 安卓的硬件 alias 从不随启动创建（EnsureMasterKey 的调用点只有桌面
+// bootstrapKeystore 与重置接口），所以"第一次存凭据"是唯一跨平台可靠的
+// 建 key 时机：此时 JNI 桥一定已注册。装载失败态不得走到这里（见下一个测试）。
+func TestStore_EnsuresMasterKeyBeforeSealing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.db")
+	ks := newFakeKeystoreNoKey(t)
+
+	store := crypto.NewSecretStorage(path, ks)
+	if lf := store.LoadFailure(); lf != nil {
+		t.Fatalf("新装 LoadFailure() = %v, want nil", lf)
+	}
+	if err := store.Store([]byte("api_key"), []byte("sk-live")); err != nil {
+		t.Fatalf("Store: %v", err)
+	}
+	if ks.ensureCalls != 1 {
+		t.Fatalf("EnsureMasterKey 调用次数 = %d, want 1", ks.ensureCalls)
+	}
+	got, err := store.Retrieve([]byte("api_key"))
+	if err != nil || string(got) != "sk-live" {
+		t.Fatalf("Retrieve = %q, %v; want sk-live", got, err)
+	}
+}
+
+// TestStore_DoesNotCreateKeyWhenLoadFailed —— 载入失败态（盘上有 blob 但
+// 主密钥不在托管里）必须仍然拒绝写入，且绝不新建主密钥。
+//
+// 新建一把 key 会让既有 blob 永远解不开，而用户看到的却是"重新填一次就好"，
+// 于是反复重填、反复失败 —— 这是比"读不出凭据"更糟的状态。
+func TestStore_DoesNotCreateKeyWhenLoadFailed(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret.db")
+	if err := os.WriteFile(path, []byte(wantMagic+"garbage"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	ks := newFakeKeystoreNoKey(t)
+
+	store := crypto.NewSecretStorage(path, ks)
+	if lf := store.LoadFailure(); !errors.Is(lf, crypto.ErrKeystoreUnavailable) {
+		t.Fatalf("LoadFailure() = %v, want ErrKeystoreUnavailable", lf)
+	}
+	if err := store.Store([]byte("api_key"), []byte("sk-live")); !errors.Is(err, crypto.ErrKeystoreUnavailable) {
+		t.Fatalf("载入失败时 Store = %v, want 拒绝并透出 ErrKeystoreUnavailable", err)
+	}
+	if ks.ensureCalls != 0 {
+		t.Fatalf("EnsureMasterKey 调用次数 = %d, want 0（不得在旧 blob 之上新建 key）", ks.ensureCalls)
+	}
 }

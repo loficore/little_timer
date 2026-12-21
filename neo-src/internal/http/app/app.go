@@ -300,6 +300,65 @@ func loadFailureReason(lf error) string {
 	return "keystore"
 }
 
+// 凭据重置的失败哨兵。HTTP handler 与 Wails 绑定共用同一份文案:
+// 调用方把 err.Error() 拼在 "重置失败：" 之后即得稳定文案,底层原因只进
+// 日志、不进响应体(错误文本绝不含凭据材料)。
+var (
+	ErrResetDeleteKey        = errors.New("无法删除系统密钥环中的主密钥")
+	ErrResetEnsureKey        = errors.New("无法在系统密钥环中创建新主密钥")
+	ErrResetStoreUnavailable = errors.New("凭据存储不可用")
+	ErrResetStoreClear       = errors.New("无法清空凭据存储")
+	ErrResetSettingsFlags    = errors.New("无法清理配置标记")
+)
+
+// ResetCredentials 执行破坏性重置:删除主密钥 → 建立新主密钥 → 清空凭据存储
+// → 清理 settings 侧凭据标记。
+//
+// 顺序固定,任一步失败即返回对应哨兵(不做部分回滚):删 key 失败说明托管端
+// 状态未知,此时继续建新 key 只会留下两把 key;清盘失败说明磁盘写不进去,
+// 此时清 settings 标记会让「有凭据」的说法与磁盘事实脱节。
+//
+// 安卓此前没有这个出口(Wails 客户端直接抛 unsupported),而"盘上有 blob、
+// key 不在托管中"在安卓只有重置能解 —— 所以它必须与 HTTP 路径共用这一份实现,
+// 不能复制一份 Wails 版(两条路语义会漂移)。
+func (a *App) ResetCredentials() error {
+	ks := a.ActiveKeystore()
+	if ks == nil {
+		log.Error("credentials.reset: 平台 keystore 未注册")
+		return ErrResetDeleteKey
+	}
+	if err := ks.DeleteMasterKey(); err != nil {
+		log.Error("credentials.reset: 删除 master key 失败", "error", err.Error())
+		return ErrResetDeleteKey
+	}
+	if err := ks.EnsureMasterKey(); err != nil {
+		log.Error("credentials.reset: 重建 master key 失败", "error", err.Error())
+		return ErrResetEnsureKey
+	}
+
+	store := a.Secrets()
+	if lf := store.LoadFailure(); lf != nil {
+		// 载入失败态(盘上 blob 解不开):Clear 会被写路径拒绝,原样放行只会把
+		// 用户锁死在 500。Reset 是逃生通道 —— 直接物理清盘回到干净态。
+		if err := store.Reset(); err != nil {
+			log.Error("credentials.reset: 载入失败态清盘失败", "error", err.Error())
+			return ErrResetStoreUnavailable
+		}
+	} else if err := store.Clear(); err != nil {
+		log.Error("credentials.reset: 清空 secret store 失败", "error", err.Error())
+		return ErrResetStoreClear
+	}
+
+	if a.Settings != nil {
+		if err := a.Settings.ClearCredentialState(); err != nil {
+			log.Error("credentials.reset: 清 settings 标记失败", "error", err.Error())
+			return ErrResetSettingsFlags
+		}
+	}
+	log.Info("credentials.reset ok")
+	return nil
+}
+
 // 认证辅助方法。
 
 // GenerateToken 生成 32 字节随机令牌并以 base64 字符串形式返回。

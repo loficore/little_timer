@@ -102,7 +102,7 @@ export interface PlatformCapabilities {
  *
  * 桌面浏览器没有该全局，因此不会被误判为 Android。
  */
-const isAndroid = typeof window !== "undefined" && !!(window as any).wails;
+export const isAndroid = typeof window !== "undefined" && !!(window as any).wails;
 
 /**
  * 当前平台的能力表。

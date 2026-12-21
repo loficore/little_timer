@@ -2,6 +2,8 @@ import type { FunctionalComponent } from "preact";
 import { useState, useEffect } from "preact/hooks";
 import { t } from "../../utils/i18n";
 import { getAPIClient } from "../../utils/apiClientSingleton";
+import { isAndroid } from "../../utils/platformApi";
+import { credentialsUnavailableDetail } from "./credentialsText";
 import { showToast } from "../common/Toast";
 import type { BackupConfig, CredentialStatus } from "../../types/api";
 
@@ -296,7 +298,7 @@ export const BackupTab: FunctionalComponent<BackupTabProps> = ({ config, onChang
               <span>
                 {isLegacyFile
                   ? t("credentials.format_detail")
-                  : `${t("credentials.unavailable_detail")}${credentialStatus.detail ? ` ${credentialStatus.detail}` : ""}`}
+                  : `${credentialsUnavailableDetail(t, isAndroid)}${credentialStatus.detail ? ` ${credentialStatus.detail}` : ""}`}
               </span>
             </div>
           )}

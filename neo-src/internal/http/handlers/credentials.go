@@ -51,60 +51,15 @@ func CredentialsStatus(c *gin.Context) {
 //
 // 204 无内容。失败一律 5xx（调用方是显式的用户操作，不是静默重试）。
 func CredentialsReset(c *gin.Context) {
-	a := appFromCtx(c)
-	ks := a.ActiveKeystore()
-
-	if err := ks.DeleteMasterKey(); err != nil {
-		log.Error("credentials.reset: 删除 master key 失败",
-			"method", "credentials.reset", "error", err.Error())
+	// 重置的实现住在 app 层（App.ResetCredentials），HTTP 与 Wails 绑定共用
+	// 同一份：安卓此前没有这个出口，而"盘上有 blob、key 不在托管中"在安卓
+	// 只有重置能解。失败文案由 app 层的哨兵决定，此处只做 HTTP 包装。
+	if err := appFromCtx(c).ResetCredentials(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false, "error": "重置失败：无法删除系统密钥环中的主密钥",
+			"success": false, "error": "重置失败：" + err.Error(),
 		})
 		return
 	}
-	if err := ks.EnsureMasterKey(); err != nil {
-		log.Error("credentials.reset: 重建 master key 失败",
-			"method", "credentials.reset", "error", err.Error())
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false, "error": "重置失败：无法在系统密钥环中创建新主密钥",
-		})
-		return
-	}
-
-	// Secrets() 会惰性建 store 并接线 SettingsManager；此处必须取到那一个
-	// 实例再操作，否则清的是另一个 cache，磁盘上仍是旧内容。
-	store := a.Secrets()
-	if lf := store.LoadFailure(); lf != nil {
-		// 载入失败态（损坏对）：Clear 会被写路径拒绝，原样放行只会把
-		// 用户锁死在 500。Reset 是逃生通道 —— 直接物理清盘回到干净态。
-		if err := store.Reset(); err != nil {
-			log.Error("credentials.reset: 载入失败态清盘失败",
-				"method", "credentials.reset", "error", err.Error())
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"success": false, "error": "重置失败：凭据存储不可用",
-			})
-			return
-		}
-	} else if err := store.Clear(); err != nil {
-		log.Error("credentials.reset: 清空 secret store 失败",
-			"method", "credentials.reset", "error", err.Error())
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false, "error": "重置失败：无法清空凭据存储",
-		})
-		return
-	}
-
-	if a.Settings != nil {
-		if err := a.Settings.ClearCredentialState(); err != nil {
-			log.Error("credentials.reset: 清 settings 标记失败",
-				"method", "credentials.reset", "error", err.Error())
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"success": false, "error": "重置失败：无法清理配置标记",
-			})
-			return
-		}
-	}
-
 	log.Info("credentials.reset ok", "method", "credentials.reset")
 	c.Status(http.StatusNoContent)
 }

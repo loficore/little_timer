@@ -57,6 +57,7 @@ func (e SecretError) Error() string { return string(e) }
 // Keystore —— SecretStorage 对 master key 托管的最小依赖面(消费侧接口)。
 // 取 internal/keystore.Keystore 方法集的子集,语义与那边逐字一致:
 //   - HasMasterKey 报告 master key 是否已托管(区分"新装"与"老数据");
+//   - EnsureMasterKey 幂等确保 master key 已托管(已存在则原样返回);
 //   - Seal 用 master key 加密明文;
 //   - Unseal 解密 Seal 产物,认证/取 key 失败返回 keystore 哨兵错误。
 //
@@ -64,6 +65,7 @@ func (e SecretError) Error() string { return string(e) }
 // 编译环:keystore 的 Linux 实现用本包原语做加解密。
 type Keystore interface {
 	HasMasterKey() (bool, error)
+	EnsureMasterKey() error
 	Seal(plaintext []byte) ([]byte, error)
 	Unseal(blob []byte) ([]byte, error)
 }
@@ -340,6 +342,18 @@ func (s *SecretStorage) persistLocked() error {
 		return fmt.Errorf("%w: JSON 序列化失败: %v", ErrSecretIO, err)
 	}
 	defer zeroBytes(plaintext)
+
+	// 写入前确保主密钥存在。安卓的硬件 alias 从不随启动创建(EnsureMasterKey
+	// 的调用点只有桌面 bootstrapKeystore 与重置接口),所以"第一次存凭据"
+	// 是唯一跨平台可靠的建 key 时机:此时 JNI 桥一定已注册。平台后端的
+	// EnsureMasterKey 契约是幂等的(已存在则原样返回)。
+	//
+	// 载入失败态写不进来(refuseLoadFailedLocked 先拦),因此绝不会在旧
+	// blob 之上新建一把 key —— 那会让既有凭据永远解不开,却让用户以为
+	// 重新填一次就能好。
+	if err := s.ks.EnsureMasterKey(); err != nil {
+		return fmt.Errorf("%w: keystore 准备主密钥失败: %w", ErrKeystoreUnavailable, err)
+	}
 
 	sealed, err := s.ks.Seal(plaintext)
 	if err != nil {

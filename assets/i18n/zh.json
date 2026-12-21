@@ -398,6 +398,7 @@
     "status": "凭据托管",
     "unavailable": "系统密钥服务不可用",
     "unavailable_detail": "磁盘上仍有已保存的凭据，但系统密钥环解不开。请检查系统密钥服务后重试（sway / 最小安装可运行 gnome-keyring-daemon --daemonize --components=secrets，或安装 KWallet / KeePassXC）。重新填写凭据无效——问题不在凭据本身。",
+    "unavailable_detail_android": "磁盘上还留着旧的凭据文件，但 Android 密钥库里已经没有对应的主密钥（换机、恢复备份或重装后会出现）。重新填写凭据无效——点下方「重置凭据」清掉旧文件，再重新填写一次即可。",
     "format": "凭据文件格式不受支持",
     "format_detail": "磁盘上的凭据文件是旧版本（v1）或未加密格式，当前版本不再读取它——系统密钥服务本身是正常的。点下方「重置凭据」清掉旧文件，再重新填写一次凭据即可。",
     "reset": "重置凭据",

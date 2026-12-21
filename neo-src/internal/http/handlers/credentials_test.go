@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"little-timer/internal/crypto"
 	"little-timer/internal/domain"
 	"little-timer/internal/http/app"
+	"little-timer/internal/keystore"
 	"little-timer/internal/keystore/keystoretest"
 	"little-timer/internal/settings"
 	"little-timer/internal/storage"
@@ -279,5 +281,44 @@ func TestCredentialsReset_WithLoadFailurePurgesFile(t *testing.T) {
 	}
 	if len(names) != 0 {
 		t.Errorf("reset 后 Items = %v, want 空", names)
+	}
+}
+
+// failDeleteKeystore 在内存 fake 上让 DeleteMasterKey 失败，用来验证
+// reset 的失败路径文案。keystoretest.FakeKeystore 的其余方法保持原语义。
+type failDeleteKeystore struct {
+	keystoretest.FakeKeystore
+}
+
+func (f failDeleteKeystore) DeleteMasterKey() error {
+	return fmt.Errorf("%w: 模拟删除失败", keystore.ErrUnavailable)
+}
+
+// TestCredentialsReset_FailureBodyUnchanged 钉住失败响应的契约：500 +
+// {"success":false,"error":"重置失败：<原因>"}。重置实现挪到 app 层之后，
+// 文案由 app 层哨兵决定 —— 这里确保 HTTP 侧的拼接口径没变。
+func TestCredentialsReset_FailureBodyUnchanged(t *testing.T) {
+	a, _ := newCredentialsTestApp(t, true)
+	a2 := app.NewApp(a.Clock, a.Settings, a.SQLite, a.Backup, a.DBPath)
+	a2.Keystore = failDeleteKeystore{FakeKeystore: keystoretest.New("secret-service", true)}
+	_ = a2.Secrets()
+
+	w := doJSON(t, setupCredentialsRouter(t, a2), http.MethodPost, "/api/credentials/reset", nil)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("code = %d, want 500; body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("响应不是 JSON: %v", err)
+	}
+	if resp.Success {
+		t.Error("success = true，失败路径不得报成功")
+	}
+	want := "重置失败：" + app.ErrResetDeleteKey.Error()
+	if resp.Error != want {
+		t.Errorf("error = %q, want %q", resp.Error, want)
 	}
 }

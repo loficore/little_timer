@@ -15,6 +15,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 
 	"little-timer/internal/domain"
@@ -461,6 +462,21 @@ func (s *BackupService) CredentialStatus() (map[string]any, error) {
 		"detail":     st.Detail,
 		"has_secret": st.HasSecret,
 	}, nil
+}
+
+// ResetCredentials 破坏性重置凭据（安卓可用）：删除并重建硬件主密钥、
+// 清空全部已保存的凭据、清掉 settings 侧的凭据标记。
+//
+// 与 HTTP 的 POST /api/credentials/reset 共用 app 层实现，两条路语义一致。
+// 失败时返回错误（文案为"重置凭据失败：<原因>"），不回传任何凭据内容。
+func (s *BackupService) ResetCredentials() (any, error) {
+	if err := s.app.ResetCredentials(); err != nil {
+		log.Error("credentials.reset failed",
+			"method", "BackupService.ResetCredentials", "error", err.Error())
+		return nil, fmt.Errorf("重置凭据失败：%w", err)
+	}
+	log.Info("credentials.reset ok", "method", "BackupService.ResetCredentials")
+	return map[string]any{"success": true}, nil
 }
 
 // GetBackupConfig 返回持久化的 BackupConfig，secret 已打码。

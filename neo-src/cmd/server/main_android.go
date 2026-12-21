@@ -33,6 +33,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"little-timer/internal/domain"
 	httpapp "little-timer/internal/http/app"
+	"little-timer/internal/keystore"
 	"little-timer/internal/log"
 	"little-timer/internal/settings"
 	"little-timer/internal/storage"
@@ -92,6 +93,28 @@ func bootWails() {
 	// RebuildBackup 从 dbPath 推导备份目录（`<storage>/backups`）并遵循
 	// 持久化的 BackupConfig，失败时回退到 local。
 	a := httpapp.NewApp(clk, sm, sqlite, nil, dbPath)
+
+	// 凭据子系统就绪(安卓专属;桌面由 bootstrapKeystore 负责 fail-fast):
+	//
+	//  1. 等 keystore 通道就绪 —— JNI 桥是在 nativeInit 返回**之后**才注册的
+	//     (Java 侧 WailsBridge.initialize → nativeKeystoreInit),而 bootWails
+	//     恰由 nativeInit 起 goroutine 执行,两者并发。不等就建 secret store
+	//     的话,HasMasterKey 会拿到"桥未注册",而 SecretStorage 把"状态未知"
+	//     永久记成 loadFailure:本进程内凭据再也读不出来,而环境其实正常。
+	//  2. 盘上没有既有 secret blob 时确保主密钥已托管 —— 安卓的硬件 alias
+	//     不会随启动自动出现(EnsureMasterKey 的调用点只有桌面
+	//     bootstrapKeystore 与重置接口),缺了它第一次存凭据必然失败。
+	//     盘上已有 blob 时**不**建:新 key 解不开既有 blob,真正的出路是用户
+	//     在设置里「重置凭据」。
+	//
+	// 两者失败都不阻断启动:凭据不可用时 UI 有可操作提示与重置入口。
+	ks := keystore.Current()
+	if err := waitKeystoreReady(ks, keystoreReadyTimeout, keystoreReadyInterval); err != nil {
+		log.Error("[bootWails] keystore 未就绪", "error", err.Error())
+	} else if err := ensureMasterKeyIfAbsent(ks, secretStorePath(dbPath)); err != nil {
+		log.Error("[bootWails] 确保 master key 失败", "error", err.Error())
+	}
+
 	// 尽早建凭据存储并接线 SettingsManager:Rebuild 与配置保存路径
 	// 都需要已接线的 secret store(Task 4 的凭据分流)。
 	_ = a.Secrets()

@@ -34,6 +34,8 @@ type ServeOptions struct {
 	Port              int
 	DBPath            string
 	CORSOrigin        string
+	Keystore          string // master key 托管后端:auto | secret-service | file
+	KeyFile           string // --keystore file 的 master key 文件路径;空则由 DB 路径推导
 	AIGtdTestPrompt   string // 调试用:启动时把 LLM 响应设为固定 JSON(覆盖 aigtd 包)
 	AIGtdTestFailWith int    // 调试用:启动时让 worker 把每个 job 标 ErrRetryable(模拟 5xx)
 }
@@ -45,6 +47,9 @@ type ServeFunc func(*ServeOptions) error
 
 // DefaultPort 是默认的 HTTP 监听端口。
 const DefaultPort = 8080
+
+// defaultKeystore 是 --keystore 的默认值:跟随平台原生密钥托管。
+const defaultKeystore = "auto"
 
 func defaultDBPath() string {
 	dir, err := os.UserConfigDir()
@@ -77,6 +82,7 @@ func NewRootCmd(serveFn ServeFunc) *cobra.Command {
 		Port:       DefaultPort,
 		DBPath:     defaultDBPath(),
 		CORSOrigin: "*",
+		Keystore:   defaultKeystore,
 	}
 
 	root := &cobra.Command{
@@ -123,6 +129,10 @@ func addServeFlags(cmd *cobra.Command, opts *ServeOptions) {
 		"SQLite database file path")
 	cmd.PersistentFlags().StringVar(&opts.CORSOrigin, "cors-origin", opts.CORSOrigin,
 		"Access-Control-Allow-Origin value")
+	cmd.PersistentFlags().StringVar(&opts.Keystore, "keystore", opts.Keystore,
+		"Master key backend: auto | secret-service | file")
+	cmd.PersistentFlags().StringVar(&opts.KeyFile, "key-file", opts.KeyFile,
+		"Master key file path for --keystore file (default: keystore.key next to --db-path)")
 	cmd.PersistentFlags().StringVar(&opts.AIGtdTestPrompt, "aigtd-test-prompt", "",
 		"DEBUG: fixed LLM response JSON to inject into AI GTD worker at startup")
 	cmd.PersistentFlags().IntVar(&opts.AIGtdTestFailWith, "aigtd-test-fail-with", 0,
@@ -150,8 +160,8 @@ func resolveHTTPOnly(cmd *cobra.Command, opts *ServeOptions) error {
 // 然后交给调用方提供的回调。回调为 nil（测试模式）时只打印摘要并干净退出。
 func invokeServe(fn ServeFunc, cmd *cobra.Command, opts *ServeOptions) error {
 	fmt.Fprintf(cmd.OutOrStdout(),
-		"serve: http-only=%v port=%d db-path=%q cors-origin=%q\n",
-		opts.HTTPOnly, opts.Port, opts.DBPath, opts.CORSOrigin,
+		"serve: http-only=%v port=%d db-path=%q cors-origin=%q keystore=%q key-file=%q\n",
+		opts.HTTPOnly, opts.Port, opts.DBPath, opts.CORSOrigin, opts.Keystore, opts.KeyFile,
 	)
 	if fn == nil {
 		return nil

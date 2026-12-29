@@ -32,7 +32,7 @@ func (e KeystoreError) Error() string { return string(e) }
 // Linux 在 Go 内用取回的 master key 做 AES-GCM;Android 的 key
 // 不可导出,加解密发生在硬件侧(JNI Cipher)。
 type Keystore interface {
-	// Name 返回后端标识,用于 UI/日志: "secret-service" | "android-keystore"。
+	// Name 返回后端标识,用于 UI/日志: "secret-service" | "android-keystore" | "file"。
 	Name() string
 
 	// Available 检查平台通道就绪(Linux: session bus 上存在

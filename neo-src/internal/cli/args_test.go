@@ -106,6 +106,57 @@ func TestSubcommandServeWorks(t *testing.T) {
 	}
 }
 
+// TestServeFlags_Keystore 确认 --keystore / --key-file 原样解析进 ServeOptions。
+func TestServeFlags_Keystore(t *testing.T) {
+	var got *ServeOptions
+	root := NewRootCmd(func(opts *ServeOptions) error {
+		got = opts
+		return nil
+	})
+
+	root.SetArgs([]string{"--keystore", "file", "--key-file", "/tmp/k"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got == nil {
+		t.Fatal("callback never invoked")
+	}
+	if got.Keystore != "file" {
+		t.Errorf("Keystore = %q, want %q", got.Keystore, "file")
+	}
+	if got.KeyFile != "/tmp/k" {
+		t.Errorf("KeyFile = %q, want %q", got.KeyFile, "/tmp/k")
+	}
+}
+
+// TestServeFlags_KeystoreDefaults 确认不传 flag 时默认 Keystore 为 "auto"、
+// KeyFile 为空（由 server 侧推导与 DB 同目录的默认路径）。
+func TestServeFlags_KeystoreDefaults(t *testing.T) {
+	var got *ServeOptions
+	root := NewRootCmd(func(opts *ServeOptions) error {
+		got = opts
+		return nil
+	})
+
+	root.SetArgs([]string{"--http-only"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got == nil {
+		t.Fatal("callback never invoked")
+	}
+	if got.Keystore != "auto" {
+		t.Errorf("Keystore = %q, want %q", got.Keystore, "auto")
+	}
+	if got.KeyFile != "" {
+		t.Errorf("KeyFile = %q, want empty", got.KeyFile)
+	}
+}
+
 // TestVersionSubcommandJustPrints 确认 `version` 不会调用 serve 回调
 // （能抓住误覆盖 root.RunE 的情况）。
 func TestVersionSubcommandJustPrints(t *testing.T) {

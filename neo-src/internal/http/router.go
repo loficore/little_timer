@@ -143,6 +143,9 @@ func registerTasks(g *gin.RouterGroup) {
 	tg := g.Group("/tasks")
 	tg.GET("", handlers.TaskList)
 	tg.POST("", handlers.TaskCreate)
+	// 导入导出必须注册在 /:id 之前，否则 Gin 路由冲突。
+	tg.GET("/export", handlers.TasksExport)
+	tg.POST("/import", handlers.TasksImport)
 	tg.GET("/:id", handlers.TaskGet)
 	tg.PATCH("/:id", handlers.TaskUpdate)
 	tg.PATCH("/:id/scores", handlers.TaskScoresUpdate)

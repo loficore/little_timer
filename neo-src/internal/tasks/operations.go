@@ -166,11 +166,12 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 		return 0, err
 	}
 	// 重复规则只允许顶层任务，且必须先经 recurrence.Parse 校验。
-	if strings.TrimSpace(in.RecurrenceRule) != "" {
+	recurrenceRule := strings.TrimSpace(in.RecurrenceRule)
+	if recurrenceRule != "" {
 		if in.ParentID != nil {
 			return 0, ErrRecurrenceOnSubtask
 		}
-		parsedRule, rerr := recurrence.Parse(in.RecurrenceRule)
+		parsedRule, rerr := recurrence.Parse(recurrenceRule)
 		if rerr != nil {
 			if !errors.Is(rerr, recurrence.ErrEmpty) {
 				return 0, ErrInvalidRecurrence
@@ -240,8 +241,8 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 		b := dedupeInt64(in.BlockedBy)
 		fields.BlockedBy = &b
 	}
-	if in.RecurrenceRule != "" {
-		r := in.RecurrenceRule
+	if recurrenceRule != "" {
+		r := recurrenceRule
 		fields.RecurrenceRule = &r
 	}
 	if in.RecurrenceCount > 0 {
@@ -257,7 +258,7 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 		}
 	}
 	// 顶层重复任务：首实例的 series_id = 自身 id。
-	if strings.TrimSpace(in.RecurrenceRule) != "" && in.ParentID == nil {
+	if recurrenceRule != "" && in.ParentID == nil {
 		if err := o.store.SetSeriesID(taskID, taskID); err != nil {
 			return 0, err
 		}
@@ -299,10 +300,16 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateR
 	if old, _, gerr := o.store.GetTask(id); gerr == nil && old != nil {
 		oldTask = old
 	}
-	// 空串规则与 ClearRecurrenceRule 同义（同时清 count/until）。
-	if patch.RecurrenceRule != nil && strings.TrimSpace(*patch.RecurrenceRule) == "" {
-		patch.RecurrenceRule = nil
-		patch.ClearRecurrenceRule = true
+	// 空白规则与 ClearRecurrenceRule 同义（同时清 count/until）；
+	// 非空规则去掉首尾空白后再存储。
+	if patch.RecurrenceRule != nil {
+		trimmed := strings.TrimSpace(*patch.RecurrenceRule)
+		if trimmed == "" {
+			patch.RecurrenceRule = nil
+			patch.ClearRecurrenceRule = true
+		} else {
+			patch.RecurrenceRule = &trimmed
+		}
 	}
 	effectiveRule := effectiveRecurrenceRule(oldTask, patch)
 	if strings.TrimSpace(effectiveRule) != "" {

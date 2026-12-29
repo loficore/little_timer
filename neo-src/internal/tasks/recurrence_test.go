@@ -395,6 +395,46 @@ func TestCreateRecurring_SetsSeriesID(t *testing.T) {
 	}
 }
 
+// TestRecurrenceRuleTrimmed: 创建与更新都存储去掉首尾空白的规则；
+// 纯空白规则按无规则处理。
+func TestRecurrenceRuleTrimmed(t *testing.T) {
+	ops := New(newStore(t))
+
+	id, err := ops.Create(CreateInput{
+		Title:          "trimmed",
+		RecurrenceRule: "  FREQ=DAILY  ",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if got := getRow(t, ops, id).RecurrenceRule; got != "FREQ=DAILY" {
+		t.Errorf("create stored rule=%q, want %q", got, "FREQ=DAILY")
+	}
+
+	blank, err := ops.Create(CreateInput{
+		Title:          "blank",
+		RecurrenceRule: "   ",
+	})
+	if err != nil {
+		t.Fatalf("create blank: %v", err)
+	}
+	blankRow := getRow(t, ops, blank)
+	if blankRow.RecurrenceRule != "" || blankRow.RecurrenceSeriesID != nil {
+		t.Errorf("whitespace rule persisted: rule=%q series=%v, want empty/nil",
+			blankRow.RecurrenceRule, blankRow.RecurrenceSeriesID)
+	}
+
+	updated, err := ops.Update(blank, UpdatePatch{
+		RecurrenceRule: strPtr("  FREQ=WEEKLY  "),
+	}, blankRow.Version)
+	if err != nil {
+		t.Fatalf("update rule: %v", err)
+	}
+	if updated.Task.RecurrenceRule != "FREQ=WEEKLY" {
+		t.Errorf("update stored rule=%q, want %q", updated.Task.RecurrenceRule, "FREQ=WEEKLY")
+	}
+}
+
 // TestCreateRecurring_InvalidRuleRejected: 非法规则 → invalid_recurrence。
 func TestCreateRecurring_InvalidRuleRejected(t *testing.T) {
 	ops := New(newStore(t))

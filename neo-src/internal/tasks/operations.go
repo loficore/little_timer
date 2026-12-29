@@ -193,6 +193,12 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 			return 0, err
 		}
 	}
+	// blocked_by 校验（存在性/去重；新建任务没有 id，不存在自依赖/成环）。
+	if len(in.BlockedBy) > 0 {
+		if err := o.validateBlockedBy(0, in.BlockedBy); err != nil {
+			return 0, err
+		}
+	}
 	source := in.Source
 	if source == "" {
 		source = "manual"
@@ -231,7 +237,7 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 		fields.ContextTag = &tag
 	}
 	if in.BlockedBy != nil {
-		b := append([]int64(nil), in.BlockedBy...)
+		b := dedupeInt64(in.BlockedBy)
 		fields.BlockedBy = &b
 	}
 	if in.RecurrenceRule != "" {
@@ -276,7 +282,8 @@ func dedupeInt64(ids []int64) []int64 {
 // Update 按 patch 的指针语义更新任务,带乐观锁。
 //
 // 语义补充：
-//   - blocked_by 含自身 → ErrBlockedByCycle（完整存在性/成环校验在后续任务）；
+//   - blocked_by 非法（含自身/引用不存在/成环）→ ErrBlockedByCycle；
+//   - 置 done 时存在未完成 blocker → ErrTaskBlocked（Force=true 跳过）；
 //   - status 进入 done 时设置 completed_at，离开 done 时清空；
 //   - ClearRecurrenceRule 同时清 recurrence_count=0 / recurrence_until=NULL；
 //   - Tags 全量替换（含仅改标签时的版本乐观锁）。
@@ -326,10 +333,20 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateR
 		}
 	}
 	if patch.BlockedBy != nil {
-		for _, bid := range *patch.BlockedBy {
-			if bid == id {
-				return UpdateResult{}, ErrBlockedByCycle
-			}
+		if err := o.validateBlockedBy(id, *patch.BlockedBy); err != nil {
+			return UpdateResult{}, err
+		}
+	}
+	// 完成检查：置 done 且未 force 时，存在未完成 blocker → ErrTaskBlocked。
+	// 必须在任何写库（含重复任务生成下一实例）之前执行。
+	if patch.Status != nil && *patch.Status == domain.TaskStatusDone &&
+		(patch.Force == nil || !*patch.Force) {
+		unfinished, berr := o.checkBlockers(id, effectiveBlockedBy(oldTask, patch))
+		if berr != nil {
+			return UpdateResult{}, berr
+		}
+		if len(unfinished) > 0 {
+			return UpdateResult{}, &TaskBlockedError{BlockedBy: unfinished}
 		}
 	}
 	fields := storage.TaskUpdateFields{

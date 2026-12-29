@@ -174,6 +174,19 @@ func respondTaskError(c *gin.Context, err error, fallback string) {
 		})
 		return
 	}
+	var tbe *tasks.TaskBlockedError
+	if errors.As(err, &tbe) {
+		blocked := tbe.BlockedBy
+		if blocked == nil {
+			blocked = []int64{}
+		}
+		c.JSON(http.StatusConflict, gin.H{
+			"code":       "task_blocked",
+			"error":      "task blocked",
+			"blocked_by": blocked,
+		})
+		return
+	}
 	var de *tasks.Error
 	if errors.As(err, &de) {
 		switch de.Code {
@@ -413,6 +426,9 @@ func TaskUpdate(c *gin.Context) {
 	if v, ok := body["status"].(string); ok && domain.IsValidTaskStatus(v) {
 		s := domain.TaskStatus(v)
 		patch.Status = &s
+	}
+	if v, ok := body["force"].(bool); ok {
+		patch.Force = &v
 	}
 	if rm, ok := probe["parent_id"]; ok {
 		if isJSONNull(rm) {

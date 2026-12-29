@@ -525,6 +525,84 @@ func (c *TaskStore) CountSeries(seriesID int64) (int, error) {
 	return n, nil
 }
 
+// ListBlockedByEdges 返回所有任务的 blocked_by 邻接表（task id → blocked_by 列表）。
+//
+// 空/非数组 JSON 跳过；供用例层做 blocked_by 成环检测（SQL 全部参数化，
+// 本查询无参数）。
+func (c *TaskStore) ListBlockedByEdges() (map[int64][]int64, error) {
+	rows, err := c.db.Query(`SELECT id, blocked_by FROM tasks;`)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTaskQueryFailed, err)
+	}
+	defer rows.Close()
+	out := make(map[int64][]int64)
+	for rows.Next() {
+		var id int64
+		var raw sql.NullString
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrTaskQueryFailed, err)
+		}
+		if !raw.Valid || raw.String == "" {
+			continue
+		}
+		var ids []int64
+		if jerr := json.Unmarshal([]byte(raw.String), &ids); jerr != nil {
+			continue
+		}
+		if len(ids) > 0 {
+			out[id] = ids
+		}
+	}
+	return out, rows.Err()
+}
+
+// GetTaskStatuses 批量查询指定 id 的任务状态；不存在的 id 不出现在结果 map 中。
+// 大列表按 subtaskBatchChunk 分批查询，保持 SQLite 绑定变量上限安全。
+func (c *TaskStore) GetTaskStatuses(ids []int64) (map[int64]domain.TaskStatus, error) {
+	out := make(map[int64]domain.TaskStatus, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	unique := make([]int64, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	for start := 0; start < len(unique); start += subtaskBatchChunk {
+		chunk := unique[start:min(start+subtaskBatchChunk, len(unique))]
+		placeholders := strings.Repeat("?,", len(chunk)-1) + "?"
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := c.db.Query(
+			`SELECT id, status FROM tasks WHERE id IN (`+placeholders+`);`, args...,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrTaskQueryFailed, err)
+		}
+		for rows.Next() {
+			var id int64
+			var status string
+			if serr := rows.Scan(&id, &status); serr != nil {
+				rows.Close()
+				return nil, fmt.Errorf("%w: %v", ErrTaskQueryFailed, serr)
+			}
+			out[id] = domain.TaskStatus(status)
+		}
+		rerr := rows.Err()
+		rows.Close()
+		if rerr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrTaskQueryFailed, rerr)
+		}
+	}
+	return out, nil
+}
+
 // SetSeriesID 仅更新 recurrence_series_id，不 bump version（用于创建时回填）。
 func (c *TaskStore) SetSeriesID(id, seriesID int64) error {
 	if _, err := c.db.Exec(

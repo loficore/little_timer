@@ -48,13 +48,32 @@ var (
 	ErrTagNameRequired = &Error{Code: "invalid_tag", Message: "tag name required"}
 	// ErrTagNameTaken 表示标签名与已有标签重名（大小写不敏感）。
 	ErrTagNameTaken = &Error{Code: "tag_name_taken", Message: "tag name taken"}
-	// ErrBlockedByCycle 表示 blocked_by 非法（含自身/成环）。
+	// ErrBlockedByCycle 表示 blocked_by 非法（含自身/成环/引用不存在的任务）。
 	ErrBlockedByCycle = &Error{Code: "blocked_by_cycle", Message: "blocked_by cannot contain cycle or self"}
+	// ErrTaskBlocked 表示任务存在未完成 blocker，完成请求被拒（force 可跳过）。
+	ErrTaskBlocked = &Error{Code: "task_blocked", Message: "task blocked"}
 	// ErrRecurrenceOnSubtask 表示子任务不允许设置重复规则。
 	ErrRecurrenceOnSubtask = &Error{Code: "recurrence_on_subtask", Message: "recurrence not allowed on subtask"}
 	// ErrInvalidRecurrence 表示重复规则解析失败。
 	ErrInvalidRecurrence = &Error{Code: "invalid_recurrence", Message: "invalid recurrence rule"}
 )
+
+// TaskBlockedError 是完成被未完成 blocker 拦截的具体错误：携带阻塞它的
+// blocker id 列表。errors.Is(err, ErrTaskBlocked) 仍可命中哨兵。
+type TaskBlockedError struct {
+	BlockedBy []int64
+}
+
+func (e *TaskBlockedError) Error() string { return ErrTaskBlocked.Message }
+
+// Code 返回稳定错误码 task_blocked。
+func (e *TaskBlockedError) Code() string { return ErrTaskBlocked.Code }
+
+// Is 让 errors.Is(err, ErrTaskBlocked) 按错误码匹配。
+func (e *TaskBlockedError) Is(target error) bool {
+	t, ok := target.(*Error)
+	return ok && t.Code == ErrTaskBlocked.Code
+}
 
 // RecurrenceNext 是完成重复任务时生成下一实例的字段集合（storage 层定义）。
 type RecurrenceNext = storage.RecurrenceNext
@@ -88,6 +107,8 @@ type Store interface {
 	SetTaskTags(taskID int64, names []string) error
 	GetTaskTags(taskID int64) ([]domain.Tag, error)
 	ListTaskTagsBatch(taskIDs []int64) (map[int64][]domain.Tag, error)
+	ListBlockedByEdges() (map[int64][]int64, error)
+	GetTaskStatuses(ids []int64) (map[int64]domain.TaskStatus, error)
 }
 
 // UpdatePatch 是 PATCH /api/tasks/:id 的用例级入参。
@@ -115,12 +136,14 @@ type UpdatePatch struct {
 	EnergyRequired *int
 	ContextTag     *string
 	// v13：项目 / 标签 / 依赖 / 重复
-	ProjectID            *int64
-	ClearProjectID       bool
-	Tags                 *[]string
-	ClearTags            bool
-	BlockedBy            *[]int64
-	ClearBlockedBy       bool
+	ProjectID      *int64
+	ClearProjectID bool
+	Tags           *[]string
+	ClearTags      bool
+	BlockedBy      *[]int64
+	ClearBlockedBy bool
+	// Force 为 true 时跳过完成前的阻塞检查（强制完成）。
+	Force                *bool
 	RecurrenceRule       *string
 	ClearRecurrenceRule  bool
 	RecurrenceCount      *int

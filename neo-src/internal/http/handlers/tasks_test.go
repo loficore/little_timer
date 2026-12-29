@@ -351,3 +351,53 @@ func TestTaskCreateFullFieldsAndDTO(t *testing.T) {
 		t.Fatalf("bad score body=%s, want scores_out_of_range", w.Body.String())
 	}
 }
+
+// TestTaskCompleteBlocked_409AndForce PATCH status=done 被未完成 blocker 拦截
+// → 409 {code:"task_blocked", blocked_by:[...]}；force:true 跳过检查完成。
+func TestTaskCompleteBlocked_409AndForce(t *testing.T) {
+	a := newTestApp(t)
+	r := setupTasksRouter(t, a)
+	blockerID := createTask(t, r, "blocker")
+
+	w := doJSON(t, r, http.MethodPost, "/api/tasks", map[string]any{
+		"title": "blocked", "blocked_by": []int64{blockerID},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("create blocked: code=%d body=%s", w.Code, w.Body.String())
+	}
+	var task TaskDTO
+	if err := json.Unmarshal(w.Body.Bytes(), &task); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	path := "/api/tasks/" + strconv.FormatInt(task.ID, 10)
+
+	// 被阻塞 → 409，响应带 blocked_by。
+	w = doJSON(t, r, http.MethodPatch, path, map[string]any{"status": "done"})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("complete blocked: code=%d, want 409; body=%s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Code      string  `json:"code"`
+		Error     string  `json:"error"`
+		BlockedBy []int64 `json:"blocked_by"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode 409 body: %v (%s)", err, w.Body.String())
+	}
+	if body.Code != "task_blocked" || len(body.BlockedBy) != 1 || body.BlockedBy[0] != blockerID {
+		t.Fatalf("409 body=%+v, want code task_blocked blocked_by=[%d]", body, blockerID)
+	}
+
+	// force:true → 200 且 done。
+	w = doJSON(t, r, http.MethodPatch, path, map[string]any{"status": "done", "force": true})
+	if w.Code != http.StatusOK {
+		t.Fatalf("force complete: code=%d body=%s", w.Code, w.Body.String())
+	}
+	var doneDTO TaskDTO
+	if err := json.Unmarshal(w.Body.Bytes(), &doneDTO); err != nil {
+		t.Fatalf("decode done dto: %v", err)
+	}
+	if doneDTO.Status != "done" {
+		t.Fatalf("status=%q, want done", doneDTO.Status)
+	}
+}

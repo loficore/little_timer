@@ -263,6 +263,10 @@ func TestCompleteRecurring_CopiesTagsAndProject(t *testing.T) {
 	}
 
 	done := domain.TaskStatusDone
+	// 先完成 blocker：被阻塞任务未 force 时不能完成（Task 11 阻塞语义）。
+	if _, err := ops.Update(blocker, UpdatePatch{Status: &done}, getRow(t, ops, blocker).Version); err != nil {
+		t.Fatalf("complete blocker: %v", err)
+	}
 	res, err := ops.Update(id, UpdatePatch{Status: &done}, getRow(t, ops, id).Version)
 	if err != nil {
 		t.Fatalf("complete: %v", err)

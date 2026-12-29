@@ -2,7 +2,6 @@ package storage
 
 import (
 	"errors"
-	"sync"
 	"testing"
 
 	"little-timer/internal/domain"
@@ -116,35 +115,3 @@ func TestGetSubtaskStatusTx(t *testing.T) {
 	}
 }
 
-// TestAdoption_Idempotency_Concurrent 铁证:100 并发同 (ai_job_id, change_id)
-// → adoptions 只 1 行(UNIQUE 索引兜底)。
-//
-// 临时删 idx_adoptions_idempotent 此测试会 fail。
-func TestAdoption_Idempotency_Concurrent(t *testing.T) {
-	m := openTempSqlite(t)
-	ai := m.AITasks()
-	ac := m.Adoptions()
-
-	taskID, _ := ai.CreateTask("t", "manual")
-	jobID, _ := ai.EnqueueJob(taskID, "openai_compat", "m", `{}`, domain.AIJobModeReview)
-
-	const N = 100
-	var wg sync.WaitGroup
-	wg.Add(N)
-	for i := 0; i < N; i++ {
-		go func() {
-			defer wg.Done()
-			_, _ = ac.RecordAdoption(domain.Adoption{
-				TaskID: taskID, AIJobID: jobID, ChangeID: "concur",
-				VersionBefore: 0, VersionAfter: 1,
-			})
-		}()
-	}
-	wg.Wait()
-
-	var n int
-	m.DB().QueryRow(`SELECT COUNT(*) FROM adoptions WHERE ai_job_id=? AND change_id=?`, jobID, "concur").Scan(&n)
-	if n != 1 {
-		t.Errorf("adoptions=%d, want 1(UNIQUE 索引兜底)", n)
-	}
-}

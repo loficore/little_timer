@@ -12,7 +12,6 @@ package http
 
 import (
 	"io/fs"
-	"os"
 
 	"github.com/gin-gonic/gin"
 
@@ -44,7 +43,7 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	// ConflictGuard 全局作用域(Review focus,Task 3 / Task 8 复用):
 	//
 	//  - 下面这一行 `api.Use(middleware.RequireVersionForMutation())` 是
-	//    **所有** `/api/*` 路径(包括嵌套 group: /api/tasks、/api/aigtd、
+	//    **所有** `/api/*` 路径(包括嵌套 group: /api/tasks、
 	//    /api/schedule、/api/settings、...)共用的 mutation 闸门。任何
 	//    新增的 POST/PATCH/PUT/DELETE 端点都必须挂在 api 之下才能享受
 	//    该中间件;否则请求会绕过乐观锁校验。
@@ -55,7 +54,7 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	//    Access-Control-Allow-Headers 未列 if-match 而被拒)。两者缺失
 	//    即 400。
 	//
-	//  - 没有 version 语义的资源(创建新记录、scheduler run、LLM 设置
+	//  - 没有 version 语义的资源(创建新记录、scheduler run
 	//    等)用 `"0"` 作为合法的存在性 token——语义是"随便一个非空版本号
 	//    通过闸门",真正的乐观锁语义(0 行 → 409)由 storage 层
 	//    updateWithVersion / 新引入的 DeleteTask(version) /
@@ -72,10 +71,7 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	registerTimer(api)
 	registerHabits(api)
 	registerSettings(api)
-	registerLLMSettings(api)
-	registerDailySweep(api)
 	registerTasks(api)
-	registerAIGtd(api)
 	registerSchedule(api)
 	registerBackup(api)
 	registerCredentials(api)
@@ -88,17 +84,6 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 // registerVersion 注册 /api/version（只读构建信息，供 UI 显示版本号）。
 func registerVersion(g *gin.RouterGroup) {
 	g.GET("/version", handlers.VersionGet)
-}
-
-// registerDailySweep 注册 /api/settings/daily-sweep 与 /api/daily-sweep/*
-// 路由(v12,GTD Daily Sweep)。adopt / reject 由 Task 6 增量加入。
-func registerDailySweep(g *gin.RouterGroup) {
-	g.GET("/settings/daily-sweep", handlers.DailySweepSettingsGet)
-	g.PUT("/settings/daily-sweep", handlers.DailySweepSettingsUpdate)
-	g.POST("/daily-sweep/start", handlers.DailySweepStart)
-	g.GET("/daily-sweep/today", handlers.DailySweepToday)
-	g.POST("/daily-sweep/adopt", handlers.DailySweepAdopt)
-	g.POST("/daily-sweep/reject", handlers.DailySweepReject)
 }
 
 // 计时器路由。
@@ -150,15 +135,6 @@ func registerSettings(g *gin.RouterGroup) {
 	g.POST("/settings", handlers.SettingsUpdate)
 }
 
-// LLM 设置路由。
-
-func registerLLMSettings(g *gin.RouterGroup) {
-	sg := g.Group("/settings/llm")
-	sg.GET("", handlers.LLMSettingsGet)
-	sg.PUT("", handlers.LLMSettingsUpdate)
-	sg.POST("/test", handlers.LLMSettingsTest)
-}
-
 // 任务路由。
 
 func registerTasks(g *gin.RouterGroup) {
@@ -172,20 +148,6 @@ func registerTasks(g *gin.RouterGroup) {
 	tg.POST("/:id/subtasks", handlers.SubtaskCreate)
 	tg.PATCH("/:id/subtasks/:sub_id", handlers.SubtaskUpdate)
 	tg.DELETE("/:id/subtasks/:sub_id", handlers.SubtaskDelete)
-}
-
-// AI GTD 路由。
-
-func registerAIGtd(g *gin.RouterGroup) {
-	ag := g.Group("/aigtd")
-	ag.POST("/capture", handlers.AIGtdCapture)
-	ag.POST("/reparse/:task_id", handlers.AIGtdReparse)
-	ag.GET("/jobs", handlers.AIGtdJobs)
-	// 测试端点（注入固定 LLM 响应/模拟 5xx）只在显式开启时注册。
-	// e2e:Playwright webServer 启动时设置 LITTLE_TIMER_TEST_ENDPOINTS=1。
-	if os.Getenv("LITTLE_TIMER_TEST_ENDPOINTS") == "1" {
-		ag.POST("/_test/prompt", handlers.AIGtdTestPrompt)
-	}
 }
 
 // Scheduler 路由(Task 6):挂在 /api 路由组,继承 ConflictGuard。

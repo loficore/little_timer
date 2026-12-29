@@ -40,14 +40,10 @@ import (
 	"syscall"
 	"time"
 
-	"little-timer/internal/aigtd"
 	"little-timer/internal/cli"
-	"little-timer/internal/cron"
-	"little-timer/internal/crypto"
 	"little-timer/internal/domain"
 	httpx "little-timer/internal/http"
 	httpapp "little-timer/internal/http/app"
-	"little-timer/internal/http/handlers"
 	"little-timer/internal/keystore"
 	"little-timer/internal/log"
 	"little-timer/internal/settings"
@@ -106,33 +102,6 @@ func runServer(opts *cli.ServeOptions) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	// AI GTD 异步 worker:启动 2 个 goroutine 从 ai_jobs 队列取任务。
-	// 用户在设置页配好 API Key 后(凭据由平台 keystore 托管,无锁概念),
-	// worker 就能真实调用 LLM。
-	worker := aigtd.NewWorkerPool(app.SQLite.AITasks(), appSettingsAdapter{app: app}, 2)
-	workerCtx, workerCancel := context.WithCancel(context.Background())
-	worker.Start(workerCtx)
-	defer func() {
-		worker.Stop()
-		worker.Wait()
-		workerCancel()
-	}()
-
-	// GTD Daily Sweep cron:每分钟读 settings.daily_sweep_enabled/time,
-	// 到点且当日未 sweep 时入队 review jobs。跨包解耦:cmd/server 注入
-	// handlers.StartDailySweep 作为 starter。
-	dailySweepCron := cron.NewDailySweepCron(app.SQLite.DailySweep(), func(ctx context.Context) ([]int64, error) {
-		return handlers.StartDailySweep(ctx, app)
-	})
-	dailySweepCron.Start()
-	defer dailySweepCron.Stop()
-
-	// 调试用:把固定响应注入 worker(覆盖真实 LLM 调用)。仅用于 e2e。
-	if opts.AIGtdTestPrompt != "" || opts.AIGtdTestFailWith != 0 {
-		aigtd.SetTestOverride(opts.AIGtdTestPrompt, opts.AIGtdTestFailWith)
-		defer aigtd.ClearTestOverride()
-	}
-
 	serverErr := make(chan error, 1)
 	go func() {
 		fmt.Fprintf(os.Stdout, "HTTP server listening on :%d (db=%s, cors-origin=%s)\n", opts.Port, opts.DBPath, opts.CORSOrigin)
@@ -188,61 +157,6 @@ func runServer(opts *cli.ServeOptions) error {
 		return srvErr
 	}
 	return winErr
-}
-
-// appSettingsAdapter 把 httpapp.App 适配成 aigtd.SettingsGetter,
-// 让 worker 不直接依赖 settings 包。
-type appSettingsAdapter struct {
-	app *httpapp.App
-}
-
-func (s appSettingsAdapter) CurrentDate() string {
-	return domain.TodayString(s.app.Settings.Config().Basic.Timezone)
-}
-
-func (s appSettingsAdapter) LLMSettings() aigtd.LLMConfig {
-	cfg := aigtd.LLMConfig{
-		Provider:       "openai_compat",
-		BaseURL:        "https://api.deepseek.com/v1",
-		Model:          "deepseek-chat",
-		MaxTokens:      2048,
-		TimeoutSeconds: 30,
-	}
-	if s.app == nil || s.app.SQLite == nil || s.app.SQLite.DB() == nil {
-		return cfg
-	}
-	row := s.app.SQLite.DB().QueryRow(
-		`SELECT llm_provider, llm_base_url, llm_model, llm_max_tokens, llm_timeout_seconds
-		 FROM settings WHERE id = 1;`,
-	)
-	_ = row.Scan(&cfg.Provider, &cfg.BaseURL, &cfg.Model, &cfg.MaxTokens, &cfg.TimeoutSeconds)
-	if cfg.Provider == "" {
-		cfg.Provider = "openai_compat"
-	}
-	if cfg.Model == "" {
-		cfg.Model = "deepseek-chat"
-	}
-	if cfg.MaxTokens == 0 {
-		cfg.MaxTokens = 2048
-	}
-	if cfg.TimeoutSeconds == 0 {
-		cfg.TimeoutSeconds = 30
-	}
-	// 去锁化(Task 5):凭据由 keystore 托管,worker 直接取 Key,不再判锁。
-	// 未配置(ErrSecretNotFound)属常态静默跳过;keystore 不可用
-	// (ErrKeystoreUnavailable)记 Warn 提示运维,日志绝不包含 secret 值。
-	key, err := s.app.Secrets().Retrieve([]byte(aigtd.APIKeySecretName))
-	switch {
-	case err == nil:
-		cfg.APIKey = string(key)
-	case errors.Is(err, crypto.ErrKeystoreUnavailable):
-		log.Warn("LLMSettings: 凭据不可用,跳过 API Key 读取", "error", err.Error())
-	case errors.Is(err, crypto.ErrSecretNotFound):
-		log.Debug("LLMSettings: 未配置 API Key")
-	default:
-		log.Warn("LLMSettings: 读取 API Key 失败", "error", err.Error())
-	}
-	return cfg
 }
 
 // ---------------------------------------------------------------------------

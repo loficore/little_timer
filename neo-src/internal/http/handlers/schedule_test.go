@@ -5,7 +5,7 @@
 //  2. apply 模式乐观锁冲突 → 整个事务回滚(任一 409 即全滚);
 //
 // 这两条是 Task 6 的 binding requirement。setupRouter 复用 doJSON + testRouterApp
-// 的乐观锁 plumbing(aigtd_test.go),让 PATCH /api/tasks/:id 也能自动拿到
+// 的乐观锁 plumbing(helpers_test.go),让 PATCH /api/tasks/:id 也能自动拿到
 // 当前 server version。
 package handlers
 
@@ -25,7 +25,7 @@ import (
 // setupRouter 注册 task CRUD + /api/tasks/:id/scores + /api/schedule/* 路由,
 // 挂 ConflictGuard 与 doJSON 所需的 testRouterApp。
 //
-// 复用 createTask / doJSON / testRouterApp(from aigtd_test.go + scores_test.go)。
+// 复用 createTask / doJSON / testRouterApp(from helpers_test.go + scores_test.go)。
 func setupRouter(t *testing.T, a *app.App) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)

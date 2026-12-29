@@ -36,8 +36,6 @@ type ServeOptions struct {
 	CORSOrigin        string
 	Keystore          string // master key 托管后端:auto | secret-service | file
 	KeyFile           string // --keystore file 的 master key 文件路径;空则由 DB 路径推导
-	AIGtdTestPrompt   string // 调试用:启动时把 LLM 响应设为固定 JSON(覆盖 aigtd 包)
-	AIGtdTestFailWith int    // 调试用:启动时让 worker 把每个 job 标 ErrRetryable(模拟 5xx)
 }
 
 // ServeFunc 是用户要启动 server 时 CLI 调用的回调。CLI 对存储和 HTTP
@@ -133,10 +131,6 @@ func addServeFlags(cmd *cobra.Command, opts *ServeOptions) {
 		"Master key backend: auto | secret-service | file")
 	cmd.PersistentFlags().StringVar(&opts.KeyFile, "key-file", opts.KeyFile,
 		"Master key file path for --keystore file (default: keystore.key next to --db-path)")
-	cmd.PersistentFlags().StringVar(&opts.AIGtdTestPrompt, "aigtd-test-prompt", "",
-		"DEBUG: fixed LLM response JSON to inject into AI GTD worker at startup")
-	cmd.PersistentFlags().IntVar(&opts.AIGtdTestFailWith, "aigtd-test-fail-with", 0,
-		"DEBUG: when non-zero, worker returns ErrRetryable for every job (simulates 5xx)")
 }
 
 // resolveHTTPOnly 把互斥的 --http-only / --webview flag 折叠为单个

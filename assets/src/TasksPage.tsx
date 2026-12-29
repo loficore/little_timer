@@ -67,6 +67,7 @@ export function TasksPage() {
   } = useTasks();
 
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
+  const [pendingDeleteTask, setPendingDeleteTask] = useState<TaskDTO | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [importExportOpen, setImportExportOpen] = useState(false);
   const [view, setView] = useState<TasksView>(readStoredView);
@@ -233,6 +234,14 @@ export function TasksPage() {
             <p className="py-8 text-center text-sm text-[var(--my-on-surface-variant)]">
               {t("tasks.loading")}
             </p>
+          ) : view === "board" ? (
+            <TaskBoardView tasks={tasks} onMove={handleBoardMove} />
+          ) : view === "calendar" ? (
+            <TaskCalendarView
+              tasks={tasks}
+              onCreateOn={handleCalendarCreateOn}
+              onEdit={(task) => setEditingTask(task)}
+            />
           ) : tasks.length === 0 ? (
             <div
               className="my-surface-card flex flex-col items-center gap-3 rounded-2xl px-6 py-12 text-center"
@@ -253,20 +262,12 @@ export function TasksPage() {
                 {t("tasks.empty_cta")}
               </button>
             </div>
-          ) : view === "board" ? (
-            <TaskBoardView tasks={tasks} onMove={handleBoardMove} />
-          ) : view === "calendar" ? (
-            <TaskCalendarView
-              tasks={tasks}
-              onCreateOn={handleCalendarCreateOn}
-              onEdit={(task) => setEditingTask(task)}
-            />
           ) : (
             <TaskListView
               tasks={tasks}
               onEdit={(task) => setEditingTask(task)}
               onComplete={(task) => void completeTask(task)}
-              onDelete={(task) => void deleteTask(task)}
+              onDelete={(task) => setPendingDeleteTask(task)}
               onToggleSubtask={(task, sub) => void handleToggleSubtask(task, sub)}
             />
           )}
@@ -281,6 +282,42 @@ export function TasksPage() {
           onClose={() => setEditingTask(null)}
           onSaved={() => void refresh()}
         />
+      )}
+
+      {pendingDeleteTask && (
+        <Modal
+          title={t("tasks.delete_task_confirm")}
+          onClose={() => setPendingDeleteTask(null)}
+          testId="delete-task-confirm-modal"
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                data-testid="delete-task-cancel"
+                onClick={() => setPendingDeleteTask(null)}
+              >
+                {t("button.cancel")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-error"
+                data-testid="delete-task-confirm"
+                onClick={() => {
+                  const task = pendingDeleteTask;
+                  setPendingDeleteTask(null);
+                  void deleteTask(task);
+                }}
+              >
+                {t("button.delete")}
+              </button>
+            </>
+          }
+        >
+          <p className="m-0 text-sm text-[var(--my-on-surface-variant)]">
+            {t("tasks.delete_task_confirm_desc")}
+          </p>
+        </Modal>
       )}
 
       <ImportExportDialog

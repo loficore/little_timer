@@ -9,7 +9,12 @@
 
 import { useState } from "preact/hooks";
 import { t } from "../../utils/i18n";
+import { Modal } from "../common/Modal";
 import type { ProjectDTO, TagDTO } from "../../types/tasks";
+
+type PendingDelete =
+  | { kind: "project"; id: number; version: number }
+  | { kind: "tag"; id: number; version: number };
 
 export interface ProjectUpdatePatch {
   name?: string;
@@ -50,6 +55,18 @@ export function ProjectTagManager({
   const [tagColor, setTagColor] = useState(DEFAULT_COLOR);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    setPendingDelete(null);
+    if (target.kind === "project") {
+      void onDeleteProject(target.id, target.version);
+    } else {
+      void onDeleteTag(target.id, target.version);
+    }
+  };
 
   const submitProject = () => {
     const name = projectName.trim();
@@ -222,7 +239,11 @@ export function ProjectTagManager({
                         className="btn btn-ghost btn-xs text-error"
                         data-testid={`project-delete-${project.id}`}
                         onClick={() =>
-                          void onDeleteProject(project.id, project.version)
+                          setPendingDelete({
+                            kind: "project",
+                            id: project.id,
+                            version: project.version,
+                          })
                         }
                       >
                         {t("tasks.project_delete")}
@@ -300,7 +321,13 @@ export function ProjectTagManager({
                 type="button"
                 className="btn btn-ghost btn-xs text-error"
                 data-testid={`tag-delete-${tag.id}`}
-                onClick={() => void onDeleteTag(tag.id, tag.version)}
+                onClick={() =>
+                  setPendingDelete({
+                    kind: "tag",
+                    id: tag.id,
+                    version: tag.version,
+                  })
+                }
               >
                 {t("tasks.tag_delete")}
               </button>
@@ -308,6 +335,44 @@ export function ProjectTagManager({
           ))}
         </ul>
       </section>
+
+      {pendingDelete && (
+        <Modal
+          title={
+            pendingDelete.kind === "project"
+              ? t("tasks.delete_project_confirm")
+              : t("tasks.delete_tag_confirm")
+          }
+          onClose={() => setPendingDelete(null)}
+          testId="delete-confirm-modal"
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                data-testid="delete-confirm-cancel"
+                onClick={() => setPendingDelete(null)}
+              >
+                {t("button.cancel")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-error"
+                data-testid="delete-confirm-ok"
+                onClick={confirmDelete}
+              >
+                {t("button.delete")}
+              </button>
+            </>
+          }
+        >
+          <p className="m-0 text-sm text-[var(--my-on-surface-variant)]">
+            {pendingDelete.kind === "project"
+              ? t("tasks.delete_project_confirm_desc")
+              : t("tasks.delete_tag_confirm_desc")}
+          </p>
+        </Modal>
+      )}
     </div>
   );
 }

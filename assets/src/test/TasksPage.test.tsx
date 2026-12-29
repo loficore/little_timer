@@ -202,6 +202,36 @@ describe("TasksPage", () => {
     expect(screen.getByTestId("tasks-empty-cta")).toBeTruthy();
   });
 
+  it("没有任务时切换到日历仍可打开日历视图", async () => {
+    mocks.client.listTasks.mockResolvedValue([]);
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByTestId("tasks-empty")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("tasks-view-calendar"));
+
+    expect(screen.getByTestId("task-calendar-view")).toBeTruthy();
+    expect(screen.queryByTestId("tasks-empty")).toBeNull();
+  });
+
+  it("删除任务需要确认：取消不删除，确认后调用 deleteTask", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("task-delete-1"));
+    expect(screen.getByTestId("delete-task-confirm-modal")).toBeTruthy();
+    expect(mocks.client.deleteTask).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("delete-task-cancel"));
+    expect(screen.queryByTestId("delete-task-confirm-modal")).toBeNull();
+    expect(mocks.client.deleteTask).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("task-delete-1"));
+    fireEvent.click(screen.getByTestId("delete-task-confirm"));
+    await waitFor(() => {
+      expect(mocks.client.deleteTask).toHaveBeenCalledWith(1, 1);
+    });
+  });
+
   it("通过快捷输入框创建任务", async () => {
     render(<TasksPage />);
 

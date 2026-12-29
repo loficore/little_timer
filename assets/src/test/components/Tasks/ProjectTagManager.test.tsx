@@ -51,12 +51,17 @@ describe("ProjectTagManager", () => {
     );
   });
 
-  it("删除标签时传入标签的 version", () => {
+  it("删除标签需确认，确认后传入标签的 version", () => {
     const props = makeProps();
     render(<ProjectTagManager {...props} />);
 
     fireEvent.click(screen.getByTestId("tag-delete-3"));
+    expect(props.onDeleteTag).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("delete-confirm-cancel"));
+    expect(props.onDeleteTag).not.toHaveBeenCalled();
 
+    fireEvent.click(screen.getByTestId("tag-delete-3"));
+    fireEvent.click(screen.getByTestId("delete-confirm-ok"));
     expect(props.onDeleteTag).toHaveBeenCalledWith(3, 2);
   });
 
@@ -79,6 +84,8 @@ describe("ProjectTagManager", () => {
     );
 
     fireEvent.click(screen.getByTestId("project-delete-1"));
+    expect(props.onDeleteProject).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("delete-confirm-ok"));
     expect(props.onDeleteProject).toHaveBeenCalledWith(1, 4);
   });
 

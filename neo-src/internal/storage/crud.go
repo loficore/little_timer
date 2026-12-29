@@ -74,7 +74,7 @@ func (c *CrudManager) SetDB(db *sql.DB) { c.db = db }
 // 必须用 `ON CONFLICT(id) DO UPDATE` 而不是 `INSERT OR REPLACE`:REPLACE 的语义是
 // 删旧行再插新行,列清单之外的列(updated_at 或未来新增列)会退回建表
 // DEFAULT。DO UPDATE 只碰本函数负责的列,其余列原样保留。
-const saveSettingsSQL = `INSERT INTO settings (id, timezone, language, default_mode, theme_mode, wallpaper, duration_seconds, countdown_loop, countdown_loop_count, countdown_loop_interval, stopwatch_max_seconds, log_level, log_enable_timestamp, log_tick_interval) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+const saveSettingsSQL = `INSERT INTO settings (id, timezone, language, default_mode, theme_mode, wallpaper, duration_seconds, countdown_loop, countdown_loop_count, countdown_loop_interval, stopwatch_max_seconds, log_level, log_enable_timestamp, log_tick_interval, auth_enabled, auth_token) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   timezone                = excluded.timezone,
   language                = excluded.language,
@@ -89,6 +89,8 @@ ON CONFLICT(id) DO UPDATE SET
   log_level               = excluded.log_level,
   log_enable_timestamp    = excluded.log_enable_timestamp,
   log_tick_interval       = excluded.log_tick_interval,
+  auth_enabled            = excluded.auth_enabled,
+  auth_token              = excluded.auth_token,
   updated_at              = CURRENT_TIMESTAMP;`
 
 // SaveSettings 将 SettingsConfig 持久化到 settings 表的单行记录中。
@@ -127,6 +129,8 @@ func (c *CrudManager) SaveSettings(config domain.SettingsConfig) error {
 		logLevel,
 		domain.BoolToInt(config.Logging.EnableTimestamp),
 		config.Logging.TickIntervalMs,
+		domain.BoolToInt(config.Auth.AuthEnabled),
+		config.Auth.AuthToken,
 	)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSettingsSaveFailed, err)
@@ -138,7 +142,7 @@ func (c *CrudManager) SaveSettings(config domain.SettingsConfig) error {
 //
 // 无行时返回 NewDefaultSettingsConfig() 而非零值 —— 对只读字段的消费者
 // 效果相同，对忘记套默认值的调用方也更安全。
-const settingsSelectSQL = `SELECT timezone, language, default_mode, theme_mode, COALESCE(wallpaper, ''), duration_seconds, countdown_loop, countdown_loop_count, countdown_loop_interval, stopwatch_max_seconds, log_level, log_enable_timestamp, log_tick_interval FROM settings WHERE id = 1;`
+const settingsSelectSQL = `SELECT timezone, language, default_mode, theme_mode, COALESCE(wallpaper, ''), duration_seconds, countdown_loop, countdown_loop_count, countdown_loop_interval, stopwatch_max_seconds, log_level, log_enable_timestamp, log_tick_interval, auth_enabled, auth_token FROM settings WHERE id = 1;`
 
 const settingsSelectWithIDSQL = `SELECT id, timezone, language, default_mode, theme_mode, COALESCE(wallpaper, ''), duration_seconds, countdown_loop, countdown_loop_count, countdown_loop_interval, stopwatch_max_seconds, log_level, log_enable_timestamp, log_tick_interval FROM settings WHERE id = 1;`
 
@@ -161,12 +165,15 @@ func (c *CrudManager) LoadSettings() (domain.SettingsConfig, error) {
 		logLevel              string
 		logEnableTimestamp    bool
 		logTickInterval       int64
+		authEnabled           bool
+		authToken             string
 	)
 	err := c.db.QueryRow(settingsSelectSQL).Scan(
 		&timezone, &language, &defaultModeStr, &themeMode, &wallpaper,
 		&durationSeconds, &countdownLoop, &countdownLoopCount,
 		&countdownLoopInterval, &stopwatchMaxSeconds, &logLevel,
 		&logEnableTimestamp, &logTickInterval,
+		&authEnabled, &authToken,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -198,6 +205,10 @@ func (c *CrudManager) LoadSettings() (domain.SettingsConfig, error) {
 			Level:           logLevel,
 			EnableTimestamp: logEnableTimestamp,
 			TickIntervalMs:  logTickInterval,
+		},
+		Auth: domain.SettingsAuth{
+			AuthEnabled: authEnabled,
+			AuthToken:   authToken,
 		},
 	}, nil
 }

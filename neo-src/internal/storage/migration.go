@@ -486,6 +486,17 @@ func (m *MigrationManager) migrateV12ToV13() error {
 		}
 	}
 
+	// 6b. settings 补齐 Bearer token 鉴权持久化列（幂等；fresh 与升级 DB
+	// 都走这里，保证重启后 auth 开关与 token 仍然生效）。
+	if err := m.addColumnIfMissing("settings", "auth_enabled",
+		"INTEGER NOT NULL DEFAULT 0 CHECK(auth_enabled IN (0,1))"); err != nil {
+		return fmt.Errorf("%w: add settings.auth_enabled: %w", ErrMigrationFailed, err)
+	}
+	if err := m.addColumnIfMissing("settings", "auth_token",
+		"TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("%w: add settings.auth_token: %w", ErrMigrationFailed, err)
+	}
+
 	// 7. v13 索引（IF NOT EXISTS，幂等）。
 	for _, sql := range []string{
 		"CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id, order_index);",

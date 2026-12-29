@@ -202,6 +202,10 @@ func TestSettingsRoundTrip(t *testing.T) {
 			EnableTimestamp: false,
 			TickIntervalMs:  500,
 		},
+		Auth: domain.SettingsAuth{
+			AuthEnabled: true,
+			AuthToken:   "0123456789abcdef0123456789abcdef",
+		},
 	}
 
 	if err := m.SaveSettings(want); err != nil {
@@ -256,6 +260,14 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if got.Logging.TickIntervalMs != want.Logging.TickIntervalMs {
 		t.Errorf("Logging.TickIntervalMs: got %d, want %d",
 			got.Logging.TickIntervalMs, want.Logging.TickIntervalMs)
+	}
+	if got.Auth.AuthEnabled != want.Auth.AuthEnabled {
+		t.Errorf("Auth.AuthEnabled: got %v, want %v",
+			got.Auth.AuthEnabled, want.Auth.AuthEnabled)
+	}
+	if got.Auth.AuthToken != want.Auth.AuthToken {
+		t.Errorf("Auth.AuthToken: got %q, want %q",
+			got.Auth.AuthToken, want.Auth.AuthToken)
 	}
 }
 
@@ -693,7 +705,7 @@ func TestSettingsColumnsMatchZigSchema(t *testing.T) {
 		"duration_seconds", "countdown_loop", "countdown_loop_count",
 		"countdown_loop_interval", "stopwatch_max_seconds",
 		"log_level", "log_enable_timestamp", "log_tick_interval",
-		"updated_at",
+		"updated_at", "auth_enabled", "auth_token",
 	}
 	got := make([]string, len(cols))
 	for i, c := range cols {

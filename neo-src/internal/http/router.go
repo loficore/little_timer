@@ -74,6 +74,7 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	registerTasks(api)
 	registerProjects(api)
 	registerTags(api)
+	registerStats(api)
 	registerSchedule(api)
 	registerBackup(api)
 	registerCredentials(api)
@@ -172,6 +173,14 @@ func registerTags(g *gin.RouterGroup) {
 	tg.GET("", handlers.TagList)
 	tg.POST("", handlers.TagCreate)
 	tg.DELETE("/:id", handlers.TagDelete)
+}
+
+// 统计路由（只读）。
+
+func registerStats(g *gin.RouterGroup) {
+	sg := g.Group("/stats")
+	sg.GET("/tasks", handlers.StatsTasks)
+	sg.GET("/focus", handlers.StatsFocus)
 }
 
 // Scheduler 路由(Task 6):挂在 /api 路由组,继承 ConflictGuard。

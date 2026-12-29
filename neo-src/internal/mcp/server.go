@@ -14,16 +14,27 @@ import (
 	procapp "little-timer/internal/app"
 	"little-timer/internal/domain"
 	httpapp "little-timer/internal/http/app"
+	"little-timer/internal/schedule"
 	"little-timer/internal/tasks"
 )
 
-// NewServer 创建注册了任务工具的 MCP server。
+// noArgsIn 是无需入参的工具的空输入类型。
+type noArgsIn struct{}
+
+// NewServer 创建注册了全部工具的 MCP server。
 func NewServer(a *httpapp.App) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{
 		Name:    "little-timer",
 		Version: procapp.Version,
 	}, nil)
 	registerTaskTools(s, a)
+	registerProjectTools(s, a)
+	registerTagTools(s, a)
+	registerImportTool(s, a)
+	registerScheduleTools(s, a)
+	registerTimerTools(s, a)
+	registerHabitTools(s, a)
+	registerStatsTools(s, a)
 	return s
 }
 
@@ -177,6 +188,7 @@ func toolErrorResult(err error, fallback string) *sdk.CallToolResult {
 	var re *tasks.ScoreRangeError
 	var tbe *tasks.TaskBlockedError
 	var de *tasks.Error
+	var se *schedule.Error
 	switch {
 	case errors.As(err, &re):
 		detail = toolErrorDetail{Code: re.Code(), Message: re.Error()}
@@ -184,6 +196,8 @@ func toolErrorResult(err error, fallback string) *sdk.CallToolResult {
 		detail = toolErrorDetail{Code: tbe.Code(), Message: tbe.Error(), BlockedBy: tbe.BlockedBy}
 	case errors.As(err, &de):
 		detail = toolErrorDetail{Code: de.Code, Message: de.Message}
+	case errors.As(err, &se):
+		detail = toolErrorDetail{Code: se.Code, Message: se.Message}
 	}
 	env := toolErrorEnvelope{Error: detail}
 	b, _ := json.Marshal(env)

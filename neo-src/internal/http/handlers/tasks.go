@@ -42,8 +42,32 @@ type TaskDTO struct {
 	ContextTag     string       `json:"context_tag"`
 	BlockedBy      []int64      `json:"blocked_by,omitempty"`
 	Subtasks       []SubtaskDTO `json:"subtasks,omitempty"`
-	CreatedAt      string       `json:"created_at"`
-	UpdatedAt      string       `json:"updated_at"`
+	// v13：项目/标签/完成时间/重复/重复生成结果
+	ProjectID          *int64          `json:"project_id,omitempty"`
+	Project            *TaskProjectDTO `json:"project"`
+	Tags               []TaskTagDTO    `json:"tags"`
+	CompletedAt        *string         `json:"completed_at,omitempty"`
+	RecurrenceRule     string          `json:"recurrence_rule"`
+	RecurrenceCount    int             `json:"recurrence_count"`
+	RecurrenceUntil    *string         `json:"recurrence_until,omitempty"`
+	RecurrenceSeriesID *int64          `json:"recurrence_series_id,omitempty"`
+	NextTaskID         *int64          `json:"next_task_id,omitempty"`
+	CreatedAt          string          `json:"created_at"`
+	UpdatedAt          string          `json:"updated_at"`
+}
+
+// TaskProjectDTO 是任务 DTO 内嵌的简化项目信息 {id,name,color}。
+type TaskProjectDTO struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
+}
+
+// TaskTagDTO 是任务 DTO 内嵌的简化标签信息 {id,name,color}。
+type TaskTagDTO struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
 }
 
 // SubtaskDTO 是子任务的出参形状。
@@ -59,27 +83,50 @@ type SubtaskDTO struct {
 }
 
 func toTaskDTO(t *domain.TaskRow, subs []domain.SubtaskRow) TaskDTO {
+	return toTaskDTOWithMeta(t, subs, nil, nil, nil)
+}
+
+// toTaskDTOWithMeta 是 TaskDTO 的唯一转换点：补齐 project/tags/重复/完成时间。
+func toTaskDTOWithMeta(t *domain.TaskRow, subs []domain.SubtaskRow,
+	project *domain.Project, tags []domain.Tag, nextTaskID *int64) TaskDTO {
 	dto := TaskDTO{
-		ID:               t.ID,
-		ParentID:         t.ParentID,
-		Title:            t.Title,
-		Notes:            t.Notes,
-		Status:           string(t.Status),
-		DueDate:          t.DueDate,
-		ScheduledStart:   t.ScheduledStart,
-		ScheduledEnd:     t.ScheduledEnd,
-		Pinned:           t.Pinned,
-		EstimatedMinutes: t.EstimatedMinutes,
-		OrderIndex:       t.OrderIndex,
-		Source:           t.Source,
-		Version:          t.Version,
-		PriorityScore:    t.PriorityScore,
-		UrgencyScore:     t.UrgencyScore,
-		EnergyRequired:   t.EnergyRequired,
-		ContextTag:       t.ContextTag,
-		BlockedBy:        t.BlockedBy,
-		CreatedAt:        t.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
-		UpdatedAt:        t.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		ID:                 t.ID,
+		ParentID:           t.ParentID,
+		Title:              t.Title,
+		Notes:              t.Notes,
+		Status:             string(t.Status),
+		DueDate:            t.DueDate,
+		ScheduledStart:     t.ScheduledStart,
+		ScheduledEnd:       t.ScheduledEnd,
+		Pinned:             t.Pinned,
+		EstimatedMinutes:   t.EstimatedMinutes,
+		OrderIndex:         t.OrderIndex,
+		Source:             t.Source,
+		Version:            t.Version,
+		PriorityScore:      t.PriorityScore,
+		UrgencyScore:       t.UrgencyScore,
+		EnergyRequired:     t.EnergyRequired,
+		ContextTag:         t.ContextTag,
+		BlockedBy:          t.BlockedBy,
+		ProjectID:          t.ProjectID,
+		RecurrenceRule:     t.RecurrenceRule,
+		RecurrenceCount:    t.RecurrenceCount,
+		RecurrenceUntil:    t.RecurrenceUntil,
+		RecurrenceSeriesID: t.RecurrenceSeriesID,
+		NextTaskID:         nextTaskID,
+		CreatedAt:          t.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		UpdatedAt:          t.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
+	}
+	if t.CompletedAt != nil {
+		s := t.CompletedAt.Format("2006-01-02T15:04:05Z07:00")
+		dto.CompletedAt = &s
+	}
+	if project != nil {
+		dto.Project = &TaskProjectDTO{ID: project.ID, Name: project.Name, Color: project.Color}
+	}
+	dto.Tags = make([]TaskTagDTO, 0, len(tags))
+	for _, tg := range tags {
+		dto.Tags = append(dto.Tags, TaskTagDTO{ID: tg.ID, Name: tg.Name, Color: tg.Color})
 	}
 	for _, s := range subs {
 		// 复用唯一转换函数，避免这里漏字段（曾经漏了 version，导致前端拿到 0
@@ -87,6 +134,11 @@ func toTaskDTO(t *domain.TaskRow, subs []domain.SubtaskRow) TaskDTO {
 		dto.Subtasks = append(dto.Subtasks, toSubtaskDTO(s))
 	}
 	return dto
+}
+
+// taskWithSubtasksToDTO 把用例层的聚合结果转为 DTO。
+func taskWithSubtasksToDTO(item tasks.TaskWithSubtasks) TaskDTO {
+	return toTaskDTOWithMeta(&item.Task, item.Subtasks, item.Project, item.Tags, nil)
 }
 
 // taskDTOFromRow 把单行 task 转成 DTO(不带子任务)。供 /scores 等只需要
@@ -105,6 +157,17 @@ func taskOps(a *app.App) *tasks.Operations {
 // (issue #66:「409 只在一处映射」)。fallback 用于非类型化错误(500)的
 // 文案,保持各端点的既有措辞。
 func respondTaskError(c *gin.Context, err error, fallback string) {
+	var re *tasks.ScoreRangeError
+	if errors.As(err, &re) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": re.Error(),
+			"code":  re.Code(),
+			"field": re.Field,
+			"value": re.Value,
+			"range": [2]int{re.Min, re.Max},
+		})
+		return
+	}
 	var de *tasks.Error
 	if errors.As(err, &de) {
 		switch de.Code {
@@ -120,12 +183,39 @@ func respondTaskError(c *gin.Context, err error, fallback string) {
 		case tasks.ErrTitleRequired.Code:
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": de.Message})
 			return
+		case tasks.ErrBlockedByCycle.Code:
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": de.Message, "code": de.Code})
+			return
 		}
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": fallback})
 }
 
-// TaskList GET /api/tasks?status=&parent_id=
+// queryInt64Ptr 解析可选的 int64 query 参数。
+func queryInt64Ptr(c *gin.Context, name string) (*int64, error) {
+	raw := c.Query(name)
+	if raw == "" {
+		return nil, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return nil, &handlerError{message: "invalid " + name}
+	}
+	return &v, nil
+}
+
+// queryStringPtr 解析可选的 string query 参数（缺失为空）。
+func queryStringPtr(c *gin.Context, name string) *string {
+	raw := c.Query(name)
+	if raw == "" {
+		return nil
+	}
+	return &raw
+}
+
+// TaskList GET /api/tasks?status=&parent_id=&project_id=&tag=&q=&due_from=
+//
+//	&due_to=&scheduled_from=&scheduled_to=&blocked=&include_archived=&limit=&offset=
 func TaskList(c *gin.Context) {
 	a := appFromCtx(c)
 	limit, offset, valid := parsePagination(c)
@@ -133,25 +223,56 @@ func TaskList(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid pagination"})
 		return
 	}
-	status := c.Query("status")
-	var parentID *int64
-	if pidStr := c.Query("parent_id"); pidStr != "" {
-		pid, perr := strconv.ParseInt(pidStr, 10, 64)
+	f := tasks.ListFilter{
+		Status:  c.Query("status"),
+		Tag:     c.Query("tag"),
+		Query:   c.Query("q"),
+		DueFrom: queryStringPtr(c, "due_from"),
+		DueTo:   queryStringPtr(c, "due_to"),
+		Limit:   limit,
+		Offset:  offset,
+	}
+	var err error
+	if f.ParentID, err = queryInt64Ptr(c, "parent_id"); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid parent_id"})
+		return
+	}
+	if f.ProjectID, err = queryInt64Ptr(c, "project_id"); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid project_id"})
+		return
+	}
+	if f.ScheduledFrom, err = queryInt64Ptr(c, "scheduled_from"); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid scheduled_from"})
+		return
+	}
+	if f.ScheduledTo, err = queryInt64Ptr(c, "scheduled_to"); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid scheduled_to"})
+		return
+	}
+	if raw := c.Query("blocked"); raw != "" {
+		v, perr := strconv.ParseBool(raw)
 		if perr != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid parent_id"})
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid blocked"})
 			return
 		}
-		parentID = &pid
+		f.BlockedOnly = v
 	}
-	rows, err := taskOps(a).List(status, parentID, limit, offset)
+	if raw := c.Query("include_archived"); raw != "" {
+		v, perr := strconv.ParseBool(raw)
+		if perr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid include_archived"})
+			return
+		}
+		f.IncludeArchived = v
+	}
+	rows, err := taskOps(a).ListFiltered(f)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "list failed"})
 		return
 	}
 	out := make([]TaskDTO, 0, len(rows))
 	for i := range rows {
-		row := rows[i].Task
-		out = append(out, toTaskDTO(&row, rows[i].Subtasks))
+		out = append(out, taskWithSubtasksToDTO(rows[i]))
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -164,44 +285,74 @@ func TaskGet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid id"})
 		return
 	}
-	task, subs, err := taskOps(a).Get(id)
+	item, err := taskOps(a).GetDetail(id)
 	if err != nil {
 		respondTaskError(c, err, "get failed")
 		return
 	}
-	c.JSON(http.StatusOK, toTaskDTO(task, subs))
+	c.JSON(http.StatusOK, taskWithSubtasksToDTO(item))
 }
 
-// TaskCreate POST /api/tasks —— 直接建一条任务
+// TaskCreate POST /api/tasks —— 直接建一条任务（支持扩展字段）
 func TaskCreate(c *gin.Context) {
 	a := appFromCtx(c)
 	var req struct {
-		Title string `json:"title"`
-		Notes string `json:"notes"`
+		Title            string   `json:"title"`
+		Notes            string   `json:"notes"`
+		ProjectID        *int64   `json:"project_id"`
+		Tags             []string `json:"tags"`
+		DueDate          *string  `json:"due_date"`
+		ScheduledStart   *int64   `json:"scheduled_start"`
+		ScheduledEnd     *int64   `json:"scheduled_end"`
+		EstimatedMinutes int64    `json:"estimated_minutes"`
+		PriorityScore    *int     `json:"priority_score"`
+		UrgencyScore     *int     `json:"urgency_score"`
+		EnergyRequired   *int     `json:"energy_required"`
+		ContextTag       *string  `json:"context_tag"`
+		BlockedBy        []int64  `json:"blocked_by"`
+		ParentID         *int64   `json:"parent_id"`
+		RecurrenceRule   string   `json:"recurrence_rule"`
+		RecurrenceCount  int      `json:"recurrence_count"`
+		RecurrenceUntil  *string  `json:"recurrence_until"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "invalid json"})
 		return
 	}
-	if req.Title == "" {
+	if strings.TrimSpace(req.Title) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "title required"})
 		return
 	}
 	taskID, err := taskOps(a).Create(tasks.CreateInput{
-		Title:  req.Title,
-		Notes:  req.Notes,
-		Source: "manual",
+		Title:            req.Title,
+		Notes:            req.Notes,
+		Source:           "manual",
+		ProjectID:        req.ProjectID,
+		Tags:             req.Tags,
+		DueDate:          req.DueDate,
+		ScheduledStart:   req.ScheduledStart,
+		ScheduledEnd:     req.ScheduledEnd,
+		EstimatedMinutes: req.EstimatedMinutes,
+		PriorityScore:    req.PriorityScore,
+		UrgencyScore:     req.UrgencyScore,
+		EnergyRequired:   req.EnergyRequired,
+		ContextTag:       req.ContextTag,
+		BlockedBy:        req.BlockedBy,
+		ParentID:         req.ParentID,
+		RecurrenceRule:   req.RecurrenceRule,
+		RecurrenceCount:  req.RecurrenceCount,
+		RecurrenceUntil:  req.RecurrenceUntil,
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "create failed"})
+		respondTaskError(c, err, "create failed")
 		return
 	}
-	task, subs, err := taskOps(a).Get(taskID)
+	item, err := taskOps(a).GetDetail(taskID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "create failed"})
 		return
 	}
-	c.JSON(http.StatusOK, toTaskDTO(task, subs))
+	c.JSON(http.StatusOK, taskWithSubtasksToDTO(item))
 }
 
 // TaskUpdate PATCH /api/tasks/:id —— 指针语义更新
@@ -282,18 +433,95 @@ func TaskUpdate(c *gin.Context) {
 		e := int64(v)
 		patch.EstimatedMinutes = &e
 	}
+	if v, ok := body["priority_score"].(float64); ok {
+		s := int(v)
+		patch.PriorityScore = &s
+	}
+	if v, ok := body["urgency_score"].(float64); ok {
+		s := int(v)
+		patch.UrgencyScore = &s
+	}
+	if v, ok := body["energy_required"].(float64); ok {
+		s := int(v)
+		patch.EnergyRequired = &s
+	}
+	if v, ok := body["context_tag"].(string); ok {
+		patch.ContextTag = &v
+	}
+	// project_id: 三态(缺/显式 null/值)
+	if rm, ok := probe["project_id"]; ok {
+		if isJSONNull(rm) {
+			patch.ClearProjectID = true
+		} else if v, ok := body["project_id"].(float64); ok {
+			pid := int64(v)
+			patch.ProjectID = &pid
+		}
+	}
+	// tags: 显式 null 清空；数组全量替换
+	if rm, ok := probe["tags"]; ok {
+		if isJSONNull(rm) {
+			patch.ClearTags = true
+		} else if arr, ok := body["tags"].([]any); ok {
+			names := make([]string, 0, len(arr))
+			for _, e := range arr {
+				if s, ok := e.(string); ok {
+					names = append(names, s)
+				}
+			}
+			patch.Tags = &names
+		}
+	}
+	// blocked_by: 显式 null 清空；数组全量替换
+	if rm, ok := probe["blocked_by"]; ok {
+		if isJSONNull(rm) {
+			patch.ClearBlockedBy = true
+		} else if arr, ok := body["blocked_by"].([]any); ok {
+			ids := make([]int64, 0, len(arr))
+			for _, e := range arr {
+				if f, ok := e.(float64); ok {
+					ids = append(ids, int64(f))
+				}
+			}
+			patch.BlockedBy = &ids
+		}
+	}
+	// recurrence_rule: null 或空串 → 清空规则（同时清 count/until）
+	if rm, ok := probe["recurrence_rule"]; ok {
+		if isJSONNull(rm) {
+			patch.ClearRecurrenceRule = true
+		} else if v, ok := body["recurrence_rule"].(string); ok {
+			if strings.TrimSpace(v) == "" {
+				patch.ClearRecurrenceRule = true
+			} else {
+				patch.RecurrenceRule = &v
+			}
+		}
+	}
+	if v, ok := body["recurrence_count"].(float64); ok {
+		cnt := int(v)
+		patch.RecurrenceCount = &cnt
+	}
+	if rm, ok := probe["recurrence_until"]; ok {
+		if isJSONNull(rm) {
+			patch.ClearRecurrenceUntil = true
+		} else if v, ok := body["recurrence_until"].(string); ok {
+			patch.RecurrenceUntil = &v
+		}
+	}
 
-	task, err := taskOps(a).Update(id, patch, middleware.GetVersion(c))
+	res, err := taskOps(a).Update(id, patch, middleware.GetVersion(c))
 	if err != nil {
 		respondTaskError(c, err, "update failed")
 		return
 	}
-	_, subs, err := taskOps(a).Get(id)
+	item, err := taskOps(a).GetDetail(id)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "update failed"})
 		return
 	}
-	c.JSON(http.StatusOK, toTaskDTO(&task, subs))
+	dto := taskWithSubtasksToDTO(item)
+	dto.NextTaskID = res.NextTaskID
+	c.JSON(http.StatusOK, dto)
 }
 
 // TaskDelete DELETE /api/tasks/:id

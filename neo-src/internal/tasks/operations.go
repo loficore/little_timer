@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"little-timer/internal/domain"
 	"little-timer/internal/storage"
@@ -25,23 +27,102 @@ func New(store Store) *Operations {
 // parent_id 分组,避免每条 task 一次 SQL 的 N+1(默认 limit=100 时从
 // 101 次往返降到 2 次)。
 func (o *Operations) List(status string, parentID *int64, limit, offset int) ([]TaskWithSubtasks, error) {
-	rows, err := o.store.ListTasks(status, parentID, limit, offset)
+	return o.ListFiltered(ListFilter{
+		Status:   status,
+		ParentID: parentID,
+		Limit:    limit,
+		Offset:   offset,
+	})
+}
+
+// ListFiltered 按筛选条件列出任务，逐条批量补齐子任务、项目与标签元数据
+// （2~3 次批量查询，无 N+1）。
+func (o *Operations) ListFiltered(f ListFilter) ([]TaskWithSubtasks, error) {
+	rows, err := o.store.ListTasksFiltered(storage.TaskListFilter{
+		Status:          f.Status,
+		ParentID:        f.ParentID,
+		ProjectID:       f.ProjectID,
+		Tag:             f.Tag,
+		Query:           f.Query,
+		DueFrom:         f.DueFrom,
+		DueTo:           f.DueTo,
+		ScheduledFrom:   f.ScheduledFrom,
+		ScheduledTo:     f.ScheduledTo,
+		BlockedOnly:     f.BlockedOnly,
+		IncludeArchived: f.IncludeArchived,
+		Limit:           f.Limit,
+		Offset:          f.Offset,
+	})
 	if err != nil {
 		return nil, err
 	}
 	ids := make([]int64, len(rows))
+	projectIDs := make(map[int64]bool)
 	for i := range rows {
 		ids[i] = rows[i].ID
+		if rows[i].ProjectID != nil {
+			projectIDs[*rows[i].ProjectID] = true
+		}
 	}
 	subsByParent, err := o.store.ListSubtasksBatch(ids)
 	if err != nil {
 		return nil, err
 	}
+	tagsByTask, err := o.store.ListTaskTagsBatch(ids)
+	if err != nil {
+		return nil, err
+	}
+	projectsByID := make(map[int64]domain.Project, len(projectIDs))
+	if len(projectIDs) > 0 {
+		all, perr := o.store.ListProjects(true)
+		if perr != nil {
+			return nil, perr
+		}
+		for _, p := range all {
+			if projectIDs[p.ID] {
+				projectsByID[p.ID] = p
+			}
+		}
+	}
 	out := make([]TaskWithSubtasks, 0, len(rows))
 	for i := range rows {
-		out = append(out, TaskWithSubtasks{Task: rows[i], Subtasks: subsByParent[rows[i].ID]})
+		item := TaskWithSubtasks{
+			Task:     rows[i],
+			Subtasks: subsByParent[rows[i].ID],
+			Tags:     tagsByTask[rows[i].ID],
+		}
+		if rows[i].ProjectID != nil {
+			if p, ok := projectsByID[*rows[i].ProjectID]; ok {
+				p := p
+				item.Project = &p
+			}
+		}
+		out = append(out, item)
 	}
 	return out, nil
+}
+
+// GetDetail 返回 task 本体 + 子任务 + 项目 + 标签；不存在 → ErrNotFound。
+func (o *Operations) GetDetail(id int64) (TaskWithSubtasks, error) {
+	task, subs, err := o.store.GetTask(id)
+	if err != nil || task == nil {
+		return TaskWithSubtasks{}, ErrNotFound
+	}
+	item := TaskWithSubtasks{Task: *task, Subtasks: subs}
+	if task.ProjectID != nil {
+		p, perr := o.store.GetProject(*task.ProjectID)
+		if perr == nil && p != nil {
+			item.Project = p
+		} else if perr != nil && !errors.Is(perr, sql.ErrNoRows) {
+			return TaskWithSubtasks{}, perr
+		}
+	}
+	tags, err := o.store.GetTaskTags(id)
+	if err != nil {
+		return TaskWithSubtasks{}, err
+	}
+	item.Tags = tags
+	return item, nil
 }
 
 // Get 返回 task 本体与子任务;不存在 → ErrNotFound。
@@ -57,11 +138,25 @@ func (o *Operations) Get(id int64) (*domain.TaskRow, []domain.SubtaskRow, error)
 	return task, subs, nil
 }
 
-// Create 直接建一条任务,并一次性初始化 title / notes / status。
+// Create 直接建一条任务,并一次性初始化所有提供的字段与标签关联。
 func (o *Operations) Create(in CreateInput) (int64, error) {
 	title := in.Title
 	if strings.TrimSpace(title) == "" {
 		return 0, ErrTitleRequired
+	}
+	for _, r := range []scoreRange{priorityScoreRange, urgencyScoreRange, energyRequiredRange} {
+		var v *int
+		switch r.field {
+		case "priority_score":
+			v = in.PriorityScore
+		case "urgency_score":
+			v = in.UrgencyScore
+		case "energy_required":
+			v = in.EnergyRequired
+		}
+		if err := checkScoreRange(r, v); err != nil {
+			return 0, err
+		}
 	}
 	source := in.Source
 	if source == "" {
@@ -73,48 +168,181 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 	}
 	notes := in.Notes
 	active := domain.TaskStatusActive
-	if err := o.store.UpdateTask(taskID, storage.TaskUpdateFields{
-		Title:  &title,
-		Notes:  &notes,
-		Status: &active,
-	}, 0); err != nil {
-		return 0, err
+	fields := storage.TaskUpdateFields{
+		Title:           &title,
+		Notes:           &notes,
+		Status:          &active,
+		PriorityScore:   in.PriorityScore,
+		UrgencyScore:    in.UrgencyScore,
+		EnergyRequired:  in.EnergyRequired,
+		ProjectID:       in.ProjectID,
+		DueDate:         in.DueDate,
+		ScheduledStart:  in.ScheduledStart,
+		ScheduledEnd:    in.ScheduledEnd,
+		BlockedBy:       nil,
+		ParentID:        in.ParentID,
+		RecurrenceRule:  nil,
+		RecurrenceUntil: in.RecurrenceUntil,
+	}
+	if in.EstimatedMinutes > 0 {
+		est := in.EstimatedMinutes
+		fields.EstimatedMinutes = &est
+	}
+	if in.ContextTag != nil {
+		tag := *in.ContextTag
+		if !validContextTags[tag] {
+			tag = "general"
+		}
+		fields.ContextTag = &tag
+	}
+	if in.BlockedBy != nil {
+		b := append([]int64(nil), in.BlockedBy...)
+		fields.BlockedBy = &b
+	}
+	if in.RecurrenceRule != "" {
+		r := in.RecurrenceRule
+		fields.RecurrenceRule = &r
+	}
+	if in.RecurrenceCount > 0 {
+		c := in.RecurrenceCount
+		fields.RecurrenceCount = &c
+	}
+	if err := o.store.UpdateTask(taskID, fields, 0); err != nil {
+		return 0, mapStoreError(err)
+	}
+	if len(in.Tags) > 0 {
+		if err := o.store.SetTaskTags(taskID, in.Tags); err != nil {
+			return 0, err
+		}
 	}
 	return taskID, nil
 }
 
+// dedupeInt64 保序去重。
+func dedupeInt64(ids []int64) []int64 {
+	seen := make(map[int64]bool, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, v := range ids {
+		if seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
 // Update 按 patch 的指针语义更新任务,带乐观锁。
-func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (domain.TaskRow, error) {
+//
+// 语义补充：
+//   - blocked_by 含自身 → ErrBlockedByCycle（完整存在性/成环校验在后续任务）；
+//   - status 进入 done 时设置 completed_at，离开 done 时清空；
+//   - ClearRecurrenceRule 同时清 recurrence_count=0 / recurrence_until=NULL；
+//   - Tags 全量替换（含仅改标签时的版本乐观锁）。
+func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateResult, error) {
+	for _, r := range []scoreRange{priorityScoreRange, urgencyScoreRange, energyRequiredRange} {
+		var v *int
+		switch r.field {
+		case "priority_score":
+			v = patch.PriorityScore
+		case "urgency_score":
+			v = patch.UrgencyScore
+		case "energy_required":
+			v = patch.EnergyRequired
+		}
+		if err := checkScoreRange(r, v); err != nil {
+			return UpdateResult{}, err
+		}
+	}
+	if patch.BlockedBy != nil {
+		for _, bid := range *patch.BlockedBy {
+			if bid == id {
+				return UpdateResult{}, ErrBlockedByCycle
+			}
+		}
+	}
 	fields := storage.TaskUpdateFields{
-		Notes:               patch.Notes,
-		DueDate:             patch.DueDate,
-		ClearDueDate:        patch.ClearDueDate,
-		Status:              patch.Status,
-		ParentID:            patch.ParentID,
-		ClearParentID:       patch.ClearParentID,
-		ScheduledStart:      patch.ScheduledStart,
-		ClearScheduledStart: patch.ClearScheduledStart,
-		ScheduledEnd:        patch.ScheduledEnd,
-		ClearScheduledEnd:   patch.ClearScheduledEnd,
-		Pinned:              patch.Pinned,
-		OrderIndex:          patch.OrderIndex,
-		EstimatedMinutes:    patch.EstimatedMinutes,
+		Notes:                patch.Notes,
+		DueDate:              patch.DueDate,
+		ClearDueDate:         patch.ClearDueDate,
+		Status:               patch.Status,
+		ParentID:             patch.ParentID,
+		ClearParentID:        patch.ClearParentID,
+		ScheduledStart:       patch.ScheduledStart,
+		ClearScheduledStart:  patch.ClearScheduledStart,
+		ScheduledEnd:         patch.ScheduledEnd,
+		ClearScheduledEnd:    patch.ClearScheduledEnd,
+		Pinned:               patch.Pinned,
+		OrderIndex:           patch.OrderIndex,
+		EstimatedMinutes:     patch.EstimatedMinutes,
+		PriorityScore:        patch.PriorityScore,
+		UrgencyScore:         patch.UrgencyScore,
+		EnergyRequired:       patch.EnergyRequired,
+		ProjectID:            patch.ProjectID,
+		ClearProjectID:       patch.ClearProjectID,
+		ClearBlockedBy:       patch.ClearBlockedBy,
+		RecurrenceRule:       patch.RecurrenceRule,
+		ClearRecurrenceRule:  patch.ClearRecurrenceRule,
+		RecurrenceCount:      patch.RecurrenceCount,
+		RecurrenceUntil:      patch.RecurrenceUntil,
+		ClearRecurrenceUntil: patch.ClearRecurrenceUntil,
 	}
 	if patch.Title != nil && strings.TrimSpace(*patch.Title) != "" {
 		title := *patch.Title
 		fields.Title = &title
 	}
+	if patch.ContextTag != nil {
+		tag := *patch.ContextTag
+		if !validContextTags[tag] {
+			tag = "general"
+		}
+		fields.ContextTag = &tag
+	}
+	if patch.BlockedBy != nil {
+		deduped := dedupeInt64(*patch.BlockedBy)
+		fields.BlockedBy = &deduped
+	}
+	if patch.ClearRecurrenceRule {
+		zero := 0
+		fields.RecurrenceCount = &zero
+		fields.ClearRecurrenceUntil = true
+	}
+	tagsChanged := patch.Tags != nil || patch.ClearTags
+	if tagsChanged {
+		// 仅改标签时也要经过版本乐观锁并 bump version。
+		fields.Touch = true
+	}
+	if patch.Status != nil {
+		// 读取旧状态判定 completed_at 迁移；读不到时交给 UpdateTask 报乐观锁冲突。
+		if old, _, err := o.store.GetTask(id); err == nil && old != nil {
+			if *patch.Status == domain.TaskStatusDone && old.Status != domain.TaskStatusDone {
+				now := time.Now().UTC()
+				fields.CompletedAt = &now
+			} else if *patch.Status != domain.TaskStatusDone && old.Status == domain.TaskStatusDone {
+				fields.ClearCompletedAt = true
+			}
+		}
+	}
 	if err := o.store.UpdateTask(id, fields, version); err != nil {
-		return domain.TaskRow{}, mapStoreError(err)
+		return UpdateResult{}, mapStoreError(err)
+	}
+	if tagsChanged {
+		var names []string
+		if patch.Tags != nil {
+			names = *patch.Tags
+		}
+		if err := o.store.SetTaskTags(id, names); err != nil {
+			return UpdateResult{}, err
+		}
 	}
 	task, _, err := o.store.GetTask(id)
 	if err != nil {
-		return domain.TaskRow{}, err
+		return UpdateResult{}, err
 	}
 	if task == nil {
-		return domain.TaskRow{}, ErrNotFound
+		return UpdateResult{}, ErrNotFound
 	}
-	return *task, nil
+	return UpdateResult{Task: *task}, nil
 }
 
 // Delete 删除任务(级联子任务),带乐观锁。

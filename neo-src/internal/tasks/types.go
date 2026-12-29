@@ -48,6 +48,8 @@ var (
 	ErrTagNameRequired = &Error{Code: "invalid_tag", Message: "tag name required"}
 	// ErrTagNameTaken 表示标签名与已有标签重名（大小写不敏感）。
 	ErrTagNameTaken = &Error{Code: "tag_name_taken", Message: "tag name taken"}
+	// ErrBlockedByCycle 表示 blocked_by 非法（含自身/成环）。
+	ErrBlockedByCycle = &Error{Code: "blocked_by_cycle", Message: "blocked_by cannot contain cycle or self"}
 )
 
 // Store 是本包依赖的持久化能力集合。storage.TaskStore 直接满足它。
@@ -55,6 +57,7 @@ type Store interface {
 	CreateTask(title, source string) (int64, error)
 	GetTask(id int64) (*domain.TaskRow, []domain.SubtaskRow, error)
 	ListTasks(status string, parentID *int64, limit, offset int) ([]domain.TaskRow, error)
+	ListTasksFiltered(f storage.TaskListFilter) ([]domain.TaskRow, error)
 	ListSubtasks(taskID int64) ([]domain.SubtaskRow, error)
 	ListSubtasksBatch(parentIDs []int64) (map[int64][]domain.SubtaskRow, error)
 	UpdateTask(id int64, fields storage.TaskUpdateFields, version int64) error
@@ -96,6 +99,30 @@ type UpdatePatch struct {
 	Pinned              *bool
 	OrderIndex          *int64
 	EstimatedMinutes    *int64
+	// 评分/上下文标签
+	PriorityScore  *int
+	UrgencyScore   *int
+	EnergyRequired *int
+	ContextTag     *string
+	// v13：项目 / 标签 / 依赖 / 重复
+	ProjectID            *int64
+	ClearProjectID       bool
+	Tags                 *[]string
+	ClearTags            bool
+	BlockedBy            *[]int64
+	ClearBlockedBy       bool
+	RecurrenceRule       *string
+	ClearRecurrenceRule  bool
+	RecurrenceCount      *int
+	RecurrenceUntil      *string
+	ClearRecurrenceUntil bool
+}
+
+// UpdateResult 是 Update 的返回：更新后的任务行，以及（重复任务完成时）
+// 生成的下一实例 id（本任务暂不填充，恒为 nil）。
+type UpdateResult struct {
+	Task       domain.TaskRow
+	NextTaskID *int64
 }
 
 // SubtaskInput 是 CreateSubtask 的入参。
@@ -116,15 +143,49 @@ type SubtaskPatch struct {
 
 // CreateInput 是 Create 的入参:直接建一条任务。
 type CreateInput struct {
-	Title  string
-	Notes  string
-	Source string
+	Title            string
+	Notes            string
+	Source           string
+	ProjectID        *int64
+	Tags             []string
+	DueDate          *string
+	ScheduledStart   *int64
+	ScheduledEnd     *int64
+	EstimatedMinutes int64
+	PriorityScore    *int
+	UrgencyScore     *int
+	EnergyRequired   *int
+	ContextTag       *string
+	BlockedBy        []int64
+	ParentID         *int64
+	RecurrenceRule   string
+	RecurrenceCount  int
+	RecurrenceUntil  *string
 }
 
-// TaskWithSubtasks 是列表项:task 本体 + 它的拆解步骤。
+// ListFilter 是 ListFiltered 的筛选条件。
+type ListFilter struct {
+	Status          string
+	ParentID        *int64
+	ProjectID       *int64
+	Tag             string
+	Query           string
+	DueFrom         *string
+	DueTo           *string
+	ScheduledFrom   *int64
+	ScheduledTo     *int64
+	BlockedOnly     bool
+	IncludeArchived bool
+	Limit           int
+	Offset          int
+}
+
+// TaskWithSubtasks 是列表项:task 本体 + 它的拆解步骤 + 项目/标签元数据。
 type TaskWithSubtasks struct {
 	Task     domain.TaskRow
 	Subtasks []domain.SubtaskRow
+	Project  *domain.Project
+	Tags     []domain.Tag
 }
 
 // ScoresPatch 是 PATCH /api/tasks/:id/scores 的用例级入参。

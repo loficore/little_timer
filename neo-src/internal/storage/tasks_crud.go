@@ -74,6 +74,26 @@ type TaskUpdateFields struct {
 	RecurrenceUntil      *string
 	ClearRecurrenceUntil bool
 	RecurrenceSeriesID   *int64
+	// Touch 让"只改了 task_tags（不在 tasks 行内）"的更新也能走版本乐观锁
+	// 并 bump version；SET 子句仅含 version/updated_at。
+	Touch bool
+}
+
+// TaskListFilter 是 ListTasksFiltered 的筛选条件。
+type TaskListFilter struct {
+	Status          string
+	ParentID        *int64
+	ProjectID       *int64
+	Tag             string
+	Query           string
+	DueFrom         *string
+	DueTo           *string
+	ScheduledFrom   *int64
+	ScheduledTo     *int64
+	BlockedOnly     bool
+	IncludeArchived bool
+	Limit           int
+	Offset          int
 }
 
 // SubtaskUpdateFields 是子任务的更新字段集合。
@@ -144,29 +164,87 @@ func (c *TaskStore) ListTopLevel(status string, limit, offset int) ([]domain.Tas
 
 // ListTasks 列出任务。parentID 为 nil 时相当于 ListTopLevel(顶层);
 // 非 nil 时过滤到指定父任务的直接子任务。`status` 为空表示不过滤;
-// 顶层默认隐藏 archived。
+// 默认隐藏 archived。
 func (c *TaskStore) ListTasks(status string, parentID *int64, limit, offset int) ([]domain.TaskRow, error) {
+	return c.ListTasksFiltered(TaskListFilter{
+		Status:   status,
+		ParentID: parentID,
+		Limit:    limit,
+		Offset:   offset,
+	})
+}
+
+// escapeLike 把 LIKE 模式中的 `\` / `%` / `_` 转义为字面量（配合 ESCAPE '\'）。
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+// ListTasksFiltered 按筛选条件列出任务（SQL 全部参数化）。
+//
+//   - ParentID 为 nil → 顶层任务(parent_id IS NULL)，非 nil → 其直接子任务；
+//   - Status 为空且 !IncludeArchived → 隐藏 archived；
+//   - Tag 按标签名（大小写不敏感）过滤；Query 对 title/notes 做 LIKE
+//     子串匹配（转义 `%`/`_`/`\`）；
+//   - BlockedOnly → 存在未完成 blocker（status != 'done'）。
+func (c *TaskStore) ListTasksFiltered(f TaskListFilter) ([]domain.TaskRow, error) {
+	limit := f.Limit
 	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
+	offset := f.Offset
 	if offset < 0 {
 		offset = 0
 	}
 	q := `SELECT ` + taskCols + ` FROM tasks WHERE `
 	args := []any{}
-	if parentID != nil {
+	if f.ParentID != nil {
 		q += `parent_id = ?`
-		args = append(args, *parentID)
+		args = append(args, *f.ParentID)
 	} else {
 		q += `parent_id IS NULL`
 	}
-	if status != "" {
+	if f.Status != "" {
 		q += ` AND status = ?`
-		args = append(args, status)
-	} else if parentID == nil {
+		args = append(args, f.Status)
+	} else if !f.IncludeArchived {
 		q += ` AND status != 'archived'`
 	}
-	q += ` ORDER BY created_at DESC LIMIT ? OFFSET ?;`
+	if f.ProjectID != nil {
+		q += ` AND project_id = ?`
+		args = append(args, *f.ProjectID)
+	}
+	if f.Tag != "" {
+		q += ` AND EXISTS (SELECT 1 FROM task_tags tt JOIN tags tg ON tg.id = tt.tag_id` +
+			` WHERE tt.task_id = tasks.id AND tg.name = ? COLLATE NOCASE)`
+		args = append(args, f.Tag)
+	}
+	if f.Query != "" {
+		pattern := `%` + escapeLike(f.Query) + `%`
+		q += ` AND (title LIKE ? ESCAPE '\' OR notes LIKE ? ESCAPE '\')`
+		args = append(args, pattern, pattern)
+	}
+	if f.DueFrom != nil {
+		q += ` AND due_date >= ?`
+		args = append(args, *f.DueFrom)
+	}
+	if f.DueTo != nil {
+		q += ` AND due_date <= ?`
+		args = append(args, *f.DueTo)
+	}
+	if f.ScheduledFrom != nil {
+		q += ` AND scheduled_start >= ?`
+		args = append(args, *f.ScheduledFrom)
+	}
+	if f.ScheduledTo != nil {
+		q += ` AND scheduled_start <= ?`
+		args = append(args, *f.ScheduledTo)
+	}
+	if f.BlockedOnly {
+		q += ` AND EXISTS (SELECT 1 FROM json_each(tasks.blocked_by) je` +
+			` JOIN tasks b ON b.id = je.value WHERE b.status != 'done')`
+	}
+	q += ` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?;`
 	args = append(args, limit, offset)
 
 	rows, err := c.db.Query(q, args...)
@@ -280,7 +358,7 @@ type dbExecer interface {
 //	无 SQL 重复 / 无遗漏挂载新字段。
 func (c *TaskStore) updateWithVersion(exec dbExecer, id int64, fields TaskUpdateFields, version int64) error {
 	sets, args := buildTaskUpdateSets(fields)
-	if len(sets) == 0 {
+	if len(sets) == 0 && !fields.Touch {
 		// 空操作:不写 version(避免客户端传空 body 也算"成功并 bump 版本")。
 		return nil
 	}

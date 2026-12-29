@@ -48,12 +48,12 @@ func TestUpdate_Title(t *testing.T) {
 	id := mustCreate(t, ops, "old")
 
 	title := "new"
-	row, err := ops.Update(id, UpdatePatch{Title: &title}, getRow(t, ops, id).Version)
+	res, err := ops.Update(id, UpdatePatch{Title: &title}, getRow(t, ops, id).Version)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if row.Title != "new" {
-		t.Errorf("title=%q, want new", row.Title)
+	if res.Task.Title != "new" {
+		t.Errorf("title=%q, want new", res.Task.Title)
 	}
 }
 

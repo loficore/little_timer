@@ -54,10 +54,43 @@ import type { PlatformApi, TaskScoresPatch } from "./platformApi";
  * 不复用普通 Error(仅 message 含 "409"),保证 instanceof 判定稳。
  */
 export class VersionConflictError extends Error {
-    constructor(message = "version conflict") {
+    /** 后端 409 响应里的稳定 code（version_conflict / task_blocked），无 body 时缺省。 */
+    readonly code?: string;
+
+    constructor(message = "version conflict", code?: string) {
         super(message);
         this.name = "VersionConflictError";
+        this.code = code;
     }
+}
+
+/**
+ * responseError —— 非 2xx 响应的统一错误构造（唯一出口）。
+ *
+ * 409 一律映射为 VersionConflictError（保留后端 code 供上层区分
+ * version_conflict / task_blocked），其余为普通 Error。fetchJson / request /
+ * 其它 raw fetch 路径共用，避免各方法各自复制一遍 409 判断。
+ */
+async function responseError(res: Response): Promise<Error> {
+    const body = await res.text();
+    if (res.status === 409) {
+        let code: string | undefined;
+        try {
+            const parsed: unknown = JSON.parse(body);
+            if (
+                parsed &&
+                typeof parsed === "object" &&
+                "code" in parsed &&
+                typeof (parsed as { code?: unknown }).code === "string"
+            ) {
+                code = (parsed as { code: string }).code;
+            }
+        } catch {
+            // 409 body 可能为空或非 JSON，沿用默认错误信息
+        }
+        return new VersionConflictError("version conflict", code);
+    }
+    return new Error(`HTTP ${res.status}: ${body}`);
 }
 
 /**
@@ -108,7 +141,7 @@ export class APIClient implements PlatformApi {
     private async fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
         const res = await fetch(url, this.ensureMutationVersion(options));
         if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+            throw await responseError(res);
         }
         return res.json() as Promise<T>;
     }
@@ -122,7 +155,7 @@ export class APIClient implements PlatformApi {
     private async request(url: string, options?: RequestInit): Promise<void> {
         const res = await fetch(url, this.ensureMutationVersion(options));
         if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+            throw await responseError(res);
         }
     }
 
@@ -596,6 +629,7 @@ export class APIClient implements PlatformApi {
         const params = new URLSearchParams();
         if (filter) {
             if (filter.status !== undefined) params.set("status", filter.status);
+            if (filter.parent_id !== undefined) params.set("parent_id", String(filter.parent_id));
             if (filter.project_id !== undefined) params.set("project_id", String(filter.project_id));
             if (filter.tag !== undefined) params.set("tag", filter.tag);
             if (filter.q !== undefined) params.set("q", filter.q);
@@ -735,7 +769,7 @@ export class APIClient implements PlatformApi {
     async patchTaskScores(id: number, body: TaskScoresPatch): Promise<TaskDTO> {
         const { version, ...fields } = body;
         const payload = { version, ...fields };
-        const res = await fetch(`${this.baseUrl}/api/tasks/${id}/scores`, {
+        return this.fetchJson<TaskDTO>(`${this.baseUrl}/api/tasks/${id}/scores`, {
             method: "PATCH",
             headers: {
                 "Content-Type": "application/json",
@@ -743,13 +777,6 @@ export class APIClient implements PlatformApi {
             },
             body: JSON.stringify(payload),
         });
-        if (res.status === 409) {
-            throw new VersionConflictError();
-        }
-        if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-        }
-        return res.json() as Promise<TaskDTO>;
     }
 
     // ===== 项目 / 标签 =====
@@ -844,7 +871,7 @@ export class APIClient implements PlatformApi {
             `${this.baseUrl}/api/tasks/export?format=${encodeURIComponent(format)}`,
         );
         if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+            throw await responseError(res);
         }
         return res.text();
     }
@@ -925,14 +952,13 @@ export class APIClient implements PlatformApi {
      * version 冲突 → 后端 409 全事务回滚,这里抛 VersionConflictError 供上层
      * 展示冲突并刷新。
      *
-     * 该端点需要识别 409 语义,而 `fetchJson` 只抛普通 Error(拿不到 status),
-     * 故与 `patchTaskScores` 一样用 raw fetch;raw 路径需手动补 ConflictGuard
-     * 要求的 `If-Match`(scheduler 无 per-resource 版本语义,送 `"0"`)。
+     * `fetchJson` 统一把 409 映射成 VersionConflictError；显式补 ConflictGuard
+     * 要求的 `If-Match`（scheduler 无 per-resource 版本语义，送 `"0"`）。
      */
     async applySchedulePlacements(
         placements: ScheduleApplyPlacement[],
     ): Promise<{ applied: number }> {
-        const res = await fetch(`${this.baseUrl}/api/schedule/apply`, {
+        return this.fetchJson<{ applied: number }>(`${this.baseUrl}/api/schedule/apply`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -940,12 +966,5 @@ export class APIClient implements PlatformApi {
             },
             body: JSON.stringify({ placements }),
         });
-        if (res.status === 409) {
-            throw new VersionConflictError();
-        }
-        if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-        }
-        return res.json() as Promise<{ applied: number }>;
     }
 }

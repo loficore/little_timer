@@ -105,6 +105,8 @@ export interface TaskTagDTO {
 export interface TaskListFilter {
   /** 状态过滤(inbox/active/done/archived)。 */
   status?: string;
+  /** 父任务 ID 过滤（只列出该任务的子任务）。 */
+  parent_id?: number;
   /** 项目 ID 过滤。 */
   project_id?: number;
   /** 标签名过滤(不是 ID)。 */

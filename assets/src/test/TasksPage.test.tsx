@@ -1,0 +1,164 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/preact";
+import { VersionConflictError } from "../utils/apiClient";
+import type { TaskDTO } from "../types/tasks";
+
+const mocks = vi.hoisted(() => ({
+  client: {
+    listTasks: vi.fn(),
+    listProjects: vi.fn(),
+    listTags: vi.fn(),
+    getTask: vi.fn(),
+    createTask: vi.fn(),
+    updateTask: vi.fn(),
+    deleteTask: vi.fn(),
+    toggleSubtask: vi.fn(),
+    createProject: vi.fn(),
+    updateProject: vi.fn(),
+    deleteProject: vi.fn(),
+    createTag: vi.fn(),
+    deleteTag: vi.fn(),
+  },
+  showToast: vi.fn(),
+}));
+
+vi.mock("../utils/apiClientSingleton", () => ({
+  getAPIClient: () => mocks.client,
+}));
+
+vi.mock("../components/common/Toast", () => ({
+  showToast: mocks.showToast,
+  ToastContainer: () => null,
+}));
+
+vi.mock("../utils/i18n", () => ({
+  t: (key: string) => key,
+}));
+
+vi.mock("../utils/logger", () => ({
+  logError: vi.fn(),
+  logSuccess: vi.fn(),
+}));
+
+import { TasksPage } from "../TasksPage";
+
+/**
+ * 选择下拉项。
+ *
+ * TasksPage 通过共用 Modal 间接加载了 preact/compat，@testing-library/preact
+ * 会把 fireEvent.change 改写成 input 事件；这里直接分发原生 change 事件。
+ */
+function selectOption(testId: string, value: string) {
+  const el = screen.getByTestId(testId) as HTMLSelectElement;
+  el.value = value;
+  fireEvent(el, new Event("change", { bubbles: true }));
+}
+
+function makeTask(overrides: Partial<TaskDTO> & { id: number; title: string }): TaskDTO {
+  const { id, title, ...rest } = overrides;
+  return {
+    id,
+    title,
+    status: "active",
+    pinned: false,
+    estimated_minutes: 30,
+    order_index: 0,
+    source: "manual",
+    version: 1,
+    priority_score: 3,
+    urgency_score: 4,
+    energy_required: 2,
+    context_tag: "写作",
+    created_at: "2026-12-29T00:00:00Z",
+    updated_at: "2026-12-29T00:00:00Z",
+    tags: [],
+    subtasks: [],
+    ...rest,
+  };
+}
+
+describe("TasksPage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.client.listTasks.mockReset().mockResolvedValue([
+      makeTask({ id: 1, title: "写周报", status: "active" }),
+      makeTask({ id: 2, title: "买菜", status: "inbox" }),
+    ]);
+    mocks.client.listProjects.mockReset().mockResolvedValue([]);
+    mocks.client.listTags.mockReset().mockResolvedValue([]);
+    mocks.client.getTask.mockReset().mockResolvedValue(makeTask({ id: 1, title: "写周报" }));
+    mocks.client.createTask.mockReset().mockResolvedValue(makeTask({ id: 3, title: "新任务" }));
+    mocks.client.updateTask
+      .mockReset()
+      .mockResolvedValue(makeTask({ id: 1, title: "写周报", status: "done" }));
+    mocks.client.deleteTask.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("渲染任务列表中的任务标题", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("写周报")).toBeTruthy();
+      expect(screen.getByText("买菜")).toBeTruthy();
+    });
+  });
+
+  it("筛选变化时用新条件重新拉取任务", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => expect(mocks.client.listTasks).toHaveBeenCalled());
+    mocks.client.listTasks.mockClear();
+    mocks.client.listTasks.mockResolvedValue([
+      makeTask({ id: 1, title: "写周报", status: "active" }),
+    ]);
+
+    selectOption("task-filter-status", "active");
+
+    await waitFor(() => {
+      expect(mocks.client.listTasks).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "active" }),
+      );
+    });
+  });
+
+  it("完成任务遇 409 时提示并刷新列表", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    mocks.client.updateTask.mockRejectedValueOnce(new VersionConflictError());
+    mocks.client.listTasks.mockClear();
+
+    fireEvent.click(screen.getByTestId("task-complete-1"));
+
+    await waitFor(() => {
+      expect(mocks.showToast).toHaveBeenCalledWith("tasks.conflict", "error");
+    });
+    await waitFor(() => {
+      expect(mocks.client.listTasks).toHaveBeenCalled();
+    });
+  });
+
+  it("没有任务时展示空态与引导按钮", async () => {
+    mocks.client.listTasks.mockResolvedValue([]);
+    render(<TasksPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("tasks-empty")).toBeTruthy();
+    });
+    expect(screen.getByTestId("tasks-empty-cta")).toBeTruthy();
+  });
+
+  it("通过快捷输入框创建任务", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    fireEvent.input(screen.getByTestId("task-new-title"), {
+      target: { value: "新任务" },
+    });
+    fireEvent.submit(screen.getByTestId("task-quick-add"));
+
+    await waitFor(() => {
+      expect(mocks.client.createTask).toHaveBeenCalledWith({ title: "新任务" });
+    });
+  });
+});

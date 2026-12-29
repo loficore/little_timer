@@ -8,7 +8,7 @@
  * 不依赖任何真实后端。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { APIClient } from "../../utils/apiClient";
+import { APIClient, VersionConflictError } from "../../utils/apiClient";
 
 const mockFetch = vi.fn();
 
@@ -93,6 +93,54 @@ describe("APIClient 待办域", () => {
       mockFetch.mockResolvedValueOnce({ ok: true, json: async () => tasks });
 
       await expect(client.listTasks()).resolves.toEqual(tasks);
+    });
+
+    it("应该透传 parent_id", async () => {
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => [] });
+
+      await client.listTasks({ parent_id: 9 });
+
+      expect(lastQuery().get("parent_id")).toBe("9");
+    });
+  });
+
+  describe("409 冲突映射", () => {
+    const conflictResponse = () => ({
+      ok: false,
+      status: 409,
+      text: async () => '{"code":"version_conflict"}',
+    });
+
+    it("updateTask 的 409 抛 VersionConflictError", async () => {
+      mockFetch.mockResolvedValueOnce(conflictResponse());
+
+      await expect(
+        client.updateTask(5, { version: 1, title: "写周报" }),
+      ).rejects.toBeInstanceOf(VersionConflictError);
+    });
+
+    it("updateProject 的 409 抛 VersionConflictError", async () => {
+      mockFetch.mockResolvedValueOnce(conflictResponse());
+
+      await expect(
+        client.updateProject(2, { name: "改名" }, 4),
+      ).rejects.toBeInstanceOf(VersionConflictError);
+    });
+
+    it("deleteProject 的 409 抛 VersionConflictError", async () => {
+      mockFetch.mockResolvedValueOnce(conflictResponse());
+
+      await expect(client.deleteProject(2, 4)).rejects.toBeInstanceOf(
+        VersionConflictError,
+      );
+    });
+
+    it("deleteTag 的 409 抛 VersionConflictError", async () => {
+      mockFetch.mockResolvedValueOnce(conflictResponse());
+
+      await expect(client.deleteTag(3, 2)).rejects.toBeInstanceOf(
+        VersionConflictError,
+      );
     });
   });
 

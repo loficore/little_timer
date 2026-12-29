@@ -40,6 +40,10 @@ var (
 		Code:    "tasks.invalid_subtask_status",
 		Message: "invalid status (allowed: active|done|archived)",
 	}
+	// ErrProjectNameRequired 表示项目名为空或超长。
+	ErrProjectNameRequired = &Error{Code: "invalid_project", Message: "project name required"}
+	// ErrProjectNameTaken 表示项目名与已有项目重名。
+	ErrProjectNameTaken = &Error{Code: "project_name_taken", Message: "project name taken"}
 )
 
 // Store 是本包依赖的持久化能力集合。storage.TaskStore 直接满足它。
@@ -54,6 +58,11 @@ type Store interface {
 	CreateSubtask(taskID int64, title string, estMin int, dueDate *string, orderIndex int) (int64, error)
 	UpdateSubtask(id int64, fields storage.SubtaskUpdateFields, version int64) error
 	DeleteSubtask(id int64) error
+	CreateProject(name, color string, orderIndex int64) (int64, error)
+	GetProject(id int64) (*domain.Project, error)
+	ListProjects(includeArchived bool) ([]domain.Project, error)
+	UpdateProject(id int64, fields storage.ProjectUpdateFields, version int64) error
+	DeleteProject(id, version int64) error
 }
 
 // UpdatePatch 是 PATCH /api/tasks/:id 的用例级入参。

@@ -80,6 +80,7 @@ function makeTask(overrides: Partial<TaskDTO> & { id: number; title: string }): 
 describe("TasksPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     mocks.client.listTasks.mockReset().mockResolvedValue([
       makeTask({ id: 1, title: "写周报", status: "active" }),
       makeTask({ id: 2, title: "买菜", status: "inbox" }),
@@ -212,6 +213,86 @@ describe("TasksPage", () => {
 
     await waitFor(() => {
       expect(mocks.client.createTask).toHaveBeenCalledWith({ title: "新任务" });
+    });
+  });
+
+  it("视图切换默认列表，切换后保存到 localStorage", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    expect(screen.getByTestId("task-list-view")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("tasks-view-board"));
+    expect(screen.getByTestId("task-board-view")).toBeTruthy();
+    expect(localStorage.setItem).toHaveBeenCalledWith("tasks_view", "board");
+
+    fireEvent.click(screen.getByTestId("tasks-view-calendar"));
+    expect(screen.getByTestId("task-calendar-view")).toBeTruthy();
+    expect(localStorage.setItem).toHaveBeenCalledWith("tasks_view", "calendar");
+  });
+
+  it("看板拖拽任务调用 updateTask 并在 409 时提示并刷新", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("tasks-view-board"));
+
+    const card = screen.getByTestId("board-task-1");
+    const doneCol = screen.getByTestId("board-column-done");
+    const store: Record<string, string> = {};
+    const dt = {
+      setData: (k: string, v: string) => {
+        store[k] = v;
+      },
+      getData: (k: string) => store[k] ?? "",
+      effectAllowed: "move",
+      dropEffect: "move",
+    };
+
+    fireEvent.dragStart(card, { dataTransfer: dt });
+    fireEvent.drop(doneCol, { dataTransfer: dt });
+
+    await waitFor(() => {
+      expect(mocks.client.updateTask).toHaveBeenCalledWith(1, {
+        status: "done",
+        version: 1,
+      });
+    });
+
+    await waitFor(() => expect(mocks.client.listTasks).toHaveBeenCalled());
+    mocks.client.updateTask.mockRejectedValueOnce(new VersionConflictError());
+    mocks.client.listTasks.mockClear();
+    fireEvent.dragStart(screen.getByTestId("board-task-1"), { dataTransfer: dt });
+    fireEvent.drop(screen.getByTestId("board-column-done"), { dataTransfer: dt });
+
+    await waitFor(() => {
+      expect(mocks.showToast).toHaveBeenCalledWith("tasks.conflict", "error");
+    });
+    await waitFor(() => {
+      expect(mocks.client.listTasks).toHaveBeenCalled();
+    });
+  });
+
+  it("日历点击空白日期后新建的任务带上 due_date", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("tasks-view-calendar"));
+
+    const cell = screen.getAllByTestId(/^calendar-day-/)[0];
+    const date = cell.getAttribute("data-date") as string;
+    fireEvent.click(cell);
+
+    fireEvent.input(screen.getByTestId("task-new-title"), {
+      target: { value: "日历任务" },
+    });
+    fireEvent.submit(screen.getByTestId("task-quick-add"));
+
+    await waitFor(() => {
+      expect(mocks.client.createTask).toHaveBeenCalledWith({
+        title: "日历任务",
+        due_date: date,
+      });
     });
   });
 });

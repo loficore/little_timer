@@ -1,5 +1,5 @@
 /**
- * TasksPage —— 待办页：列表视图 + 共享筛选栏 + 任务编辑弹窗 + 项目/标签管理。
+ * TasksPage —— 待办页：列表/看板/日历视图切换 + 共享筛选栏 + 任务编辑弹窗 + 项目/标签管理。
  *
  * 顶栏只承载页名（R5）；空任务时由空态占据主内容区并提供引导 CTA（R4）；
  * 弹窗统一走共用 Modal 壳（R7）。
@@ -10,6 +10,8 @@ import type { SubtaskDTO, TaskDTO } from "./types/tasks";
 import { useTasks } from "./hooks/useTasks";
 import { TaskFilterBar } from "./components/Tasks/TaskFilterBar";
 import { TaskListView } from "./components/Tasks/TaskListView";
+import { TaskBoardView, type BoardStatus } from "./components/Tasks/TaskBoardView";
+import { TaskCalendarView } from "./components/Tasks/TaskCalendarView";
 import { TaskEditModal } from "./components/Tasks/TaskEditModal";
 import { ProjectTagManager } from "./components/Tasks/ProjectTagManager";
 import { Modal } from "./components/common/Modal";
@@ -19,7 +21,29 @@ import { VersionConflictError } from "./utils/apiClient";
 import { t } from "./utils/i18n";
 import { logError } from "./utils/logger";
 
-/** 待办页：列表视图、筛选栏、任务编辑弹窗与项目/标签管理入口。 */
+type TasksView = "list" | "board" | "calendar";
+
+const TASKS_VIEW_STORAGE_KEY = "tasks_view";
+
+const VIEW_OPTIONS: { value: TasksView; labelKey: string }[] = [
+  { value: "list", labelKey: "tasks.view_list" },
+  { value: "board", labelKey: "tasks.view_board" },
+  { value: "calendar", labelKey: "tasks.view_calendar" },
+];
+
+function readStoredView(): TasksView {
+  try {
+    const saved = localStorage.getItem(TASKS_VIEW_STORAGE_KEY);
+    if (saved === "list" || saved === "board" || saved === "calendar") {
+      return saved;
+    }
+  } catch {
+    // localStorage 不可用时退回默认视图
+  }
+  return "list";
+}
+
+/** 待办页：列表/看板/日历视图、共享筛选栏、任务编辑弹窗与项目/标签管理入口。 */
 export function TasksPage() {
   const {
     tasks,
@@ -31,6 +55,7 @@ export function TasksPage() {
     setFilter,
     refresh,
     createTask,
+    updateTask,
     completeTask,
     deleteTask,
     createProject,
@@ -42,15 +67,36 @@ export function TasksPage() {
 
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
+  const [view, setView] = useState<TasksView>(readStoredView);
   const [newTitle, setNewTitle] = useState("");
+  const [quickAddDue, setQuickAddDue] = useState<string | null>(null);
   const newTitleRef = useRef<HTMLInputElement>(null);
+
+  const changeView = (next: TasksView) => {
+    setView(next);
+    try {
+      localStorage.setItem(TASKS_VIEW_STORAGE_KEY, next);
+    } catch {
+      // 忽略存储失败，视图仍在当前会话生效
+    }
+  };
 
   const handleCreate = async (e: Event) => {
     e.preventDefault();
     const title = newTitle.trim();
     if (!title) return;
-    await createTask({ title });
+    await createTask(quickAddDue ? { title, due_date: quickAddDue } : { title });
     setNewTitle("");
+    setQuickAddDue(null);
+  };
+
+  const handleCalendarCreateOn = (dateStr: string) => {
+    setQuickAddDue(dateStr);
+    newTitleRef.current?.focus();
+  };
+
+  const handleBoardMove = (task: TaskDTO, status: BoardStatus) => {
+    void updateTask(task.id, { status, version: task.version });
   };
 
   const handleToggleSubtask = async (task: TaskDTO, sub: SubtaskDTO) => {
@@ -84,6 +130,27 @@ export function TasksPage() {
 
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
         <div className="container mx-auto max-w-4xl space-y-4">
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label={t("tasks.view_switch_label")}
+          >
+            {VIEW_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`my-filter-btn ${
+                  view === opt.value ? "my-filter-btn-active" : ""
+                }`}
+                aria-pressed={view === opt.value}
+                data-testid={`tasks-view-${opt.value}`}
+                onClick={() => changeView(opt.value)}
+              >
+                {t(opt.labelKey)}
+              </button>
+            ))}
+          </div>
+
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <form
               className="flex flex-1 gap-2"
@@ -119,6 +186,23 @@ export function TasksPage() {
               {t("tasks.manage")}
             </button>
           </div>
+
+          {quickAddDue && (
+            <div className="flex items-center gap-2 text-xs text-[var(--my-on-surface-variant)]">
+              <span data-testid="task-new-due">
+                {t("tasks.quick_add_due", { date: quickAddDue })}
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                data-testid="task-new-due-clear"
+                aria-label={t("common.close")}
+                onClick={() => setQuickAddDue(null)}
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           <TaskFilterBar
             filter={filter}
@@ -157,6 +241,14 @@ export function TasksPage() {
                 {t("tasks.empty_cta")}
               </button>
             </div>
+          ) : view === "board" ? (
+            <TaskBoardView tasks={tasks} onMove={handleBoardMove} />
+          ) : view === "calendar" ? (
+            <TaskCalendarView
+              tasks={tasks}
+              onCreateOn={handleCalendarCreateOn}
+              onEdit={(task) => setEditingTask(task)}
+            />
           ) : (
             <TaskListView
               tasks={tasks}

@@ -64,9 +64,9 @@ func registerTimerTools(s *sdk.Server, a *httpapp.App) {
 		Name:        "timer_state",
 		Description: "Get the current timer progress: active session, mode, running/paused/finished flags and elapsed/remaining seconds.",
 	}, func(ctx context.Context, req *sdk.CallToolRequest, in noArgsIn) (*sdk.CallToolResult, timerStateOut, error) {
-		a.RLock()
+		a.Lock()
+		defer a.Unlock()
 		res := a.Timer.Progress()
-		a.RUnlock()
 		out := timerStateOut{
 			SessionID:        res.SessionID,
 			HabitID:          res.HabitID,

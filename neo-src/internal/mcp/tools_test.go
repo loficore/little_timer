@@ -3,8 +3,11 @@ package mcp_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -349,6 +352,74 @@ func TestMCPTimerStartWithTask(t *testing.T) {
 	badRes := callTool(t, session, "timer_start", map[string]any{"task_id": badTaskID})
 	if code := toolErrorCode(t, badRes); code != "tasks.not_found" {
 		t.Fatalf("timer_start with missing task error code = %q, want tasks.not_found", code)
+	}
+}
+
+// TestMCPTimerStateConcurrentLoad 并发调用 timer_state：内存 session 指针为 nil
+// 时会触发 Progress() → LoadProgress() 写入 App 指针字段，必须持写锁避免数据竞争。
+// 每个 MCP 会话内的请求串行处理，因此开多个会话同时打到同一 App。
+func TestMCPTimerStateConcurrentLoad(t *testing.T) {
+	a := newTestApp(t)
+	token := enableAuth(t, a)
+	sessionID, err := a.SQLite.Timers().CreateTimerSession(nil, nil, "stopwatch", 1500, 0, 0)
+	if err != nil {
+		t.Fatalf("create timer session: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	srv := httptest.NewServer(lt_http.NewRouter(a, "*"))
+	t.Cleanup(srv.Close)
+
+	const workers = 6
+	sessions := make([]*sdk.ClientSession, 0, workers)
+	for i := 0; i < workers; i++ {
+		sessions = append(sessions, connectMCP(t, srv.URL+"/mcp", token))
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for _, session := range sessions {
+		wg.Add(1)
+		go func(session *sdk.ClientSession) {
+			defer wg.Done()
+			<-start
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			res, err := session.CallTool(ctx, &sdk.CallToolParams{
+				Name:      "timer_state",
+				Arguments: map[string]any{},
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if res.IsError {
+				errs <- fmt.Errorf("timer_state returned tool error: %+v", res.Content)
+				return
+			}
+			b, err := json.Marshal(res.StructuredContent)
+			if err != nil {
+				errs <- err
+				return
+			}
+			var out struct {
+				SessionID *int64 `json:"session_id"`
+			}
+			if err := json.Unmarshal(b, &out); err != nil {
+				errs <- err
+				return
+			}
+			if out.SessionID == nil || *out.SessionID != sessionID {
+				errs <- fmt.Errorf("session_id = %v, want %d", out.SessionID, sessionID)
+			}
+		}(session)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent timer_state: %v", err)
 	}
 }
 

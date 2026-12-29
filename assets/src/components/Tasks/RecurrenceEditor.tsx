@@ -5,7 +5,7 @@
  * 允许直接编辑 RRULE 文本。
  */
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { t } from "../../utils/i18n";
 
 export const RECURRENCE_PRESETS = [
@@ -43,11 +43,16 @@ function presetOf(value: string): RecurrencePresetId | "custom" {
 export function RecurrenceEditor({ value, onChange }: RecurrenceEditorProps) {
   const derived = presetOf(value);
   const [customMode, setCustomMode] = useState<boolean>(derived === "custom");
+  const prevValueRef = useRef(value);
 
   useEffect(() => {
+    // 只在 value 真正变化（外部回写或自定义输入）时同步模式；
+    // 从预设切到「自定义」时 value 未变，不能把 customMode 重置回预设。
+    if (value === prevValueRef.current) return;
+    prevValueRef.current = value;
     if (derived === "custom") setCustomMode(true);
-    else if (derived !== "none" && customMode) setCustomMode(false);
-  }, [derived, customMode]);
+    else if (derived !== "none") setCustomMode(false);
+  }, [value, derived]);
 
   const showCustom = customMode || derived === "custom";
   const selected = showCustom ? "custom" : derived;

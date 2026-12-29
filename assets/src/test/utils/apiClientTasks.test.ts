@@ -8,7 +8,7 @@
  * 不依赖任何真实后端。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { APIClient, VersionConflictError } from "../../utils/apiClient";
+import { APIClient, ApiError, VersionConflictError } from "../../utils/apiClient";
 
 const mockFetch = vi.fn();
 
@@ -141,6 +141,39 @@ describe("APIClient 待办域", () => {
       await expect(client.deleteTag(3, 2)).rejects.toBeInstanceOf(
         VersionConflictError,
       );
+    });
+
+    it("createProject 的 409 保留 project_name_taken code", async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        text: async () => '{"code":"project_name_taken"}',
+      });
+
+      const err = await client
+        .createProject({ name: "重复" })
+        .then(() => null, (e: unknown) => e);
+
+      expect(err).toBeInstanceOf(VersionConflictError);
+      expect((err as VersionConflictError).code).toBe("project_name_taken");
+    });
+  });
+
+  describe("400 业务错误映射", () => {
+    it("createTag 的 400 抛 ApiError 并保留 tag_name_taken code", async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        text: async () => '{"code":"tag_name_taken"}',
+      });
+
+      const err = await client
+        .createTag({ name: "重复" })
+        .then(() => null, (e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).code).toBe("tag_name_taken");
+      expect((err as ApiError).status).toBe(400);
     });
   });
 

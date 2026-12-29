@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { getAPIClient } from "../utils/apiClientSingleton";
-import { VersionConflictError } from "../utils/apiClient";
+import { ApiError, VersionConflictError } from "../utils/apiClient";
 import { showToast } from "../components/common/Toast";
 import { t } from "../utils/i18n";
 import { logError } from "../utils/logger";
@@ -45,6 +45,14 @@ export interface UseTasks {
   deleteProject: (id: number, version: number) => Promise<void>;
   createTag: (input: { name: string; color?: string }) => Promise<void>;
   deleteTag: (id: number, version: number) => Promise<void>;
+}
+
+/** 从错误对象上提取后端稳定 code（VersionConflictError / ApiError）。 */
+function errorCodeOf(err: unknown): string | undefined {
+  if (err instanceof VersionConflictError || err instanceof ApiError) {
+    return err.code;
+  }
+  return undefined;
 }
 
 /** 待办页数据 / 筛选状态与写操作 hook。 */
@@ -95,9 +103,19 @@ export function useTasks(): UseTasks {
         await action();
         await refresh();
       } catch (err) {
+        const code = errorCodeOf(err);
+        // 重名等业务校验错误：只给专门文案，不当成版本冲突刷新列表。
+        if (code === "project_name_taken") {
+          showToast(t("tasks.project_name_taken"), "error");
+          return;
+        }
+        if (code === "tag_name_taken") {
+          showToast(t("tasks.tag_name_taken"), "error");
+          return;
+        }
         if (err instanceof VersionConflictError) {
           showToast(
-            err.code === "task_blocked" ? t("tasks.blocked") : t("tasks.conflict"),
+            code === "task_blocked" ? t("tasks.blocked") : t("tasks.conflict"),
             "error",
           );
           await refresh();

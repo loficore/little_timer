@@ -415,6 +415,8 @@
     "conflict": "This task changed elsewhere and has been refreshed to the latest version. Please review and try again.",
     "conflict_refresh_failed": "This task changed elsewhere, but refreshing failed: {error}",
     "blocked": "This task is blocked by unfinished dependencies and cannot be completed yet.",
+    "project_name_taken": "A project with this name already exists.",
+    "tag_name_taken": "A tag with this name already exists.",
     "manage": "Projects & tags",
     "projects": "Projects",
     "project_name": "Project name",

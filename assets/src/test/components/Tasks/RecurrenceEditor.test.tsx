@@ -54,6 +54,28 @@ describe("RecurrenceEditor", () => {
     expect(onChange).toHaveBeenLastCalledWith("FREQ=WEEKLY;BYDAY=MO");
   });
 
+  it("从已有预设切换到自定义时保持自定义模式并可继续输入", () => {
+    const onChange = vi.fn();
+    render(
+      <RecurrenceEditor value="FREQ=DAILY;INTERVAL=1" onChange={onChange} />,
+    );
+
+    fireEvent.change(screen.getByTestId("recurrence-preset"), {
+      target: { value: "custom" },
+    });
+
+    expect(
+      (screen.getByTestId("recurrence-preset") as HTMLSelectElement).value,
+    ).toBe("custom");
+    const input = screen.getByTestId("recurrence-custom") as HTMLInputElement;
+    expect(input.value).toBe("FREQ=DAILY;INTERVAL=1");
+
+    fireEvent.input(input, {
+      target: { value: "FREQ=WEEKLY;BYDAY=MO" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith("FREQ=WEEKLY;BYDAY=MO");
+  });
+
   it("非预设规则默认进入自定义模式并回显", () => {
     render(
       <RecurrenceEditor value="FREQ=DAILY;INTERVAL=2" onChange={vi.fn()} />,

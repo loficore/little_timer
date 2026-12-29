@@ -65,32 +65,50 @@ export class VersionConflictError extends Error {
 }
 
 /**
+ * ApiError —— 非 2xx 且非 409 的响应错误，保留 HTTP status 与后端稳定 code，
+ * 供上层把业务错误（如 tag_name_taken）翻成用户文案而非直接弹原始 HTTP 文本。
+ */
+export class ApiError extends Error {
+    readonly status: number;
+    readonly code?: string;
+
+    /** @param message 错误信息 @param status HTTP 状态码 @param code 后端稳定错误 code */
+    constructor(message: string, status: number, code?: string) {
+        super(message);
+        this.name = "ApiError";
+        this.status = status;
+        this.code = code;
+    }
+}
+
+/**
  * responseError —— 非 2xx 响应的统一错误构造（唯一出口）。
  *
  * 409 一律映射为 VersionConflictError（保留后端 code 供上层区分
- * version_conflict / task_blocked），其余为普通 Error。fetchJson / request /
+ * version_conflict / task_blocked / project_name_taken），其余映射为 ApiError
+ * （同样保留 status 与 code）。fetchJson / request /
  * 其它 raw fetch 路径共用，避免各方法各自复制一遍 409 判断。
  */
 async function responseError(res: Response): Promise<Error> {
     const body = await res.text();
-    if (res.status === 409) {
-        let code: string | undefined;
-        try {
-            const parsed: unknown = JSON.parse(body);
-            if (
-                parsed &&
-                typeof parsed === "object" &&
-                "code" in parsed &&
-                typeof (parsed as { code?: unknown }).code === "string"
-            ) {
-                code = (parsed as { code: string }).code;
-            }
-        } catch {
-            // 409 body 可能为空或非 JSON，沿用默认错误信息
+    let code: string | undefined;
+    try {
+        const parsed: unknown = JSON.parse(body);
+        if (
+            parsed &&
+            typeof parsed === "object" &&
+            "code" in parsed &&
+            typeof (parsed as { code?: unknown }).code === "string"
+        ) {
+            code = (parsed as { code: string }).code;
         }
+    } catch {
+        // body 可能为空或非 JSON，沿用默认错误信息
+    }
+    if (res.status === 409) {
         return new VersionConflictError("version conflict", code);
     }
-    return new Error(`HTTP ${res.status}: ${body}`);
+    return new ApiError(`HTTP ${res.status}: ${body}`, res.status, code);
 }
 
 /**

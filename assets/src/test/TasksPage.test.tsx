@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/preact";
-import { VersionConflictError } from "../utils/apiClient";
+import { ApiError, VersionConflictError } from "../utils/apiClient";
 import type { TaskDTO } from "../types/tasks";
 
 const mocks = vi.hoisted(() => ({
@@ -136,6 +136,59 @@ describe("TasksPage", () => {
     await waitFor(() => {
       expect(mocks.client.listTasks).toHaveBeenCalled();
     });
+  });
+
+  it("创建重名项目遇 409 时展示专门提示且不刷新列表", async () => {
+    mocks.client.createProject.mockRejectedValueOnce(
+      new VersionConflictError("version conflict", "project_name_taken"),
+    );
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    mocks.client.listProjects.mockClear();
+    fireEvent.click(screen.getByTestId("open-project-tag-manager"));
+    fireEvent.input(screen.getByTestId("project-create-name"), {
+      target: { value: "重复项目" },
+    });
+    fireEvent.click(screen.getByTestId("project-create-submit"));
+
+    await waitFor(() => {
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        "tasks.project_name_taken",
+        "error",
+      );
+    });
+    expect(mocks.showToast).not.toHaveBeenCalledWith("tasks.conflict", "error");
+    expect(mocks.client.listProjects).not.toHaveBeenCalled();
+  });
+
+  it("创建重名标签遇 400 tag_name_taken 时展示专门提示", async () => {
+    mocks.client.createTag.mockRejectedValueOnce(
+      new ApiError(
+        'HTTP 400: {"success":false,"error":"tag name taken","code":"tag_name_taken"}',
+        400,
+        "tag_name_taken",
+      ),
+    );
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("open-project-tag-manager"));
+    fireEvent.input(screen.getByTestId("tag-create-name"), {
+      target: { value: "重复标签" },
+    });
+    fireEvent.click(screen.getByTestId("tag-create-submit"));
+
+    await waitFor(() => {
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        "tasks.tag_name_taken",
+        "error",
+      );
+    });
+    expect(mocks.showToast).not.toHaveBeenCalledWith(
+      expect.stringContaining("HTTP 400"),
+      "error",
+    );
   });
 
   it("没有任务时展示空态与引导按钮", async () => {

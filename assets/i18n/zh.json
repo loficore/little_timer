@@ -415,6 +415,8 @@
     "conflict": "任务已在别处更新，已刷新为最新内容，请确认后重试",
     "conflict_refresh_failed": "任务已在别处更新，但刷新最新内容失败：{error}",
     "blocked": "任务被未完成的依赖阻塞，暂时无法完成",
+    "project_name_taken": "已存在同名项目",
+    "tag_name_taken": "已存在同名标签",
     "manage": "项目与标签",
     "projects": "项目",
     "project_name": "项目名称",

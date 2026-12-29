@@ -186,6 +186,10 @@ func respondTaskError(c *gin.Context, err error, fallback string) {
 		case tasks.ErrBlockedByCycle.Code:
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": de.Message, "code": de.Code})
 			return
+		case tasks.ErrTagNameRequired.Code:
+			// 也覆盖 Create/Update 的 invalid_tag（超长标签名）。
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": de.Message, "code": de.Code})
+			return
 		}
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": fallback})

@@ -138,11 +138,29 @@ func (o *Operations) Get(id int64) (*domain.TaskRow, []domain.SubtaskRow, error)
 	return task, subs, nil
 }
 
+// validateTagNames 在写库前校验标签名：超长（> maxTagNameLen 个字符）
+// → invalid_tag；空/纯空白名沿用 EnsureTagNames 行为跳过（不报错）。
+func validateTagNames(names []string) error {
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if len([]rune(name)) > maxTagNameLen {
+			return &Error{Code: "invalid_tag", Message: "tag name too long"}
+		}
+	}
+	return nil
+}
+
 // Create 直接建一条任务,并一次性初始化所有提供的字段与标签关联。
 func (o *Operations) Create(in CreateInput) (int64, error) {
 	title := in.Title
 	if strings.TrimSpace(title) == "" {
 		return 0, ErrTitleRequired
+	}
+	if err := validateTagNames(in.Tags); err != nil {
+		return 0, err
 	}
 	for _, r := range []scoreRange{priorityScoreRange, urgencyScoreRange, energyRequiredRange} {
 		var v *int
@@ -240,6 +258,11 @@ func dedupeInt64(ids []int64) []int64 {
 //   - ClearRecurrenceRule 同时清 recurrence_count=0 / recurrence_until=NULL；
 //   - Tags 全量替换（含仅改标签时的版本乐观锁）。
 func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateResult, error) {
+	if patch.Tags != nil {
+		if err := validateTagNames(*patch.Tags); err != nil {
+			return UpdateResult{}, err
+		}
+	}
 	for _, r := range []scoreRange{priorityScoreRange, urgencyScoreRange, energyRequiredRange} {
 		var v *int
 		switch r.field {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -202,6 +203,62 @@ func TestTaskPatch_409AndErrors(t *testing.T) {
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &errBody); err != nil || errBody.Code != "scores_out_of_range" {
 		t.Fatalf("out of range body=%s, want code scores_out_of_range", w.Body.String())
+	}
+}
+
+// TestTaskInvalidTagName POST/PATCH 超长标签名 → 400 invalid_tag，且不产生
+// 部分写入（PATCH 的其它字段与 version 不变）。
+func TestTaskInvalidTagName(t *testing.T) {
+	a := newTestApp(t)
+	r := setupTasksRouter(t, a)
+	longName := strings.Repeat("t", 51)
+
+	// POST 超长标签 → 400 invalid_tag，任务未创建。
+	w := doJSON(t, r, http.MethodPost, "/api/tasks", map[string]any{
+		"title": "bad", "tags": []string{longName},
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("post long tag: code=%d, want 400; body=%s", w.Code, w.Body.String())
+	}
+	var errBody struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &errBody); err != nil || errBody.Code != "invalid_tag" {
+		t.Fatalf("post long tag body=%s, want code invalid_tag", w.Body.String())
+	}
+	w = doJSON(t, r, http.MethodGet, "/api/tasks", nil)
+	if list := decodeTaskList(t, w.Body.Bytes()); len(list) != 0 {
+		t.Fatalf("rejected create left tasks: %+v", list)
+	}
+
+	// PATCH 超长标签 + 标题修改 → 400 invalid_tag，任务字段与 version 不变。
+	taskID := createTask(t, r, "orig")
+	path := "/api/tasks/" + strconv.FormatInt(taskID, 10)
+	w = doJSON(t, r, http.MethodGet, path, nil)
+	var before TaskDTO
+	if err := json.Unmarshal(w.Body.Bytes(), &before); err != nil {
+		t.Fatalf("decode before: %v", err)
+	}
+	w = doJSON(t, r, http.MethodPatch, path, map[string]any{
+		"title": "changed",
+		"tags":  []string{longName},
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("patch long tag: code=%d, want 400; body=%s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &errBody); err != nil || errBody.Code != "invalid_tag" {
+		t.Fatalf("patch long tag body=%s, want code invalid_tag", w.Body.String())
+	}
+	w = doJSON(t, r, http.MethodGet, path, nil)
+	var after TaskDTO
+	if err := json.Unmarshal(w.Body.Bytes(), &after); err != nil {
+		t.Fatalf("decode after: %v", err)
+	}
+	if after.Title != "orig" || after.Version != before.Version {
+		t.Fatalf("partial patch applied: before=%+v after=%+v", before, after)
+	}
+	if len(after.Tags) != 0 {
+		t.Fatalf("after tags=%+v, want empty", after.Tags)
 	}
 }
 

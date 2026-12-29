@@ -3,6 +3,7 @@ package tasks
 import (
 	"errors"
 	"sort"
+	"strings"
 	"testing"
 
 	"little-timer/internal/domain"
@@ -439,6 +440,72 @@ func TestUpdateTask_CompletedAtTransitions(t *testing.T) {
 	}
 	if res.Task.CompletedAt == nil {
 		t.Fatalf("再次 done 后 completed_at 应为非空")
+	}
+}
+
+// TestCreateUpdateTask_InvalidTagName 超长标签名在写库前被拒为 invalid_tag；
+// Create 不产生任务；Update 不落任何字段、不 bump version。
+func TestCreateUpdateTask_InvalidTagName(t *testing.T) {
+	store := newStore(t)
+	ops := New(store)
+	longName := strings.Repeat("长", maxTagNameLen+1)
+
+	// Create：拒绝且不创建任务/标签。
+	id, err := ops.Create(CreateInput{Title: "t", Tags: []string{"ok", longName}})
+	var de *Error
+	if !errors.As(err, &de) || de.Code != "invalid_tag" {
+		t.Fatalf("create long tag err=%v, want invalid_tag", err)
+	}
+	if id != 0 {
+		t.Fatalf("create returned id=%d, want 0", id)
+	}
+	rows, lerr := ops.ListFiltered(ListFilter{})
+	if lerr != nil {
+		t.Fatalf("list: %v", lerr)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("rejected create left %d task(s)", len(rows))
+	}
+	tags, terr := store.ListTags()
+	if terr != nil {
+		t.Fatalf("list tags: %v", terr)
+	}
+	if len(tags) != 0 {
+		t.Fatalf("rejected create left tags: %+v", tags)
+	}
+
+	// Update：其他字段 + 超长标签一起提交 → 整体被拒，任务不变。
+	taskID := mustCreate(t, ops, "orig")
+	before := getRow(t, ops, taskID)
+	title := "changed"
+	newTags := []string{longName}
+	projectID, err := ops.CreateProject(ProjectInput{Name: "工作"})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	_, err = ops.Update(taskID, UpdatePatch{
+		Title:     &title,
+		ProjectID: &projectID,
+		Tags:      &newTags,
+	}, before.Version)
+	if !errors.As(err, &de) || de.Code != "invalid_tag" {
+		t.Fatalf("update long tag err=%v, want invalid_tag", err)
+	}
+	after := getRow(t, ops, taskID)
+	if after.Title != "orig" || after.ProjectID != nil || after.Version != before.Version {
+		t.Fatalf("partial update applied: before=%+v after=%+v", before, after)
+	}
+	gotTags, err := store.GetTaskTags(taskID)
+	if err != nil {
+		t.Fatalf("get tags: %v", err)
+	}
+	if len(gotTags) != 0 {
+		t.Fatalf("tags=%+v, want empty", gotTags)
+	}
+
+	// 空/空白标签名沿用 EnsureTagNames 行为：跳过不报错。
+	if _, err := ops.Create(CreateInput{Title: "ok", Tags: []string{"", "   "}}); err != nil {
+		t.Fatalf("blank tag names should be skipped, got %v", err)
 	}
 }
 

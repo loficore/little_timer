@@ -20,7 +20,7 @@ func New(store Store) *Operations {
 
 // List 返回指定筛选条件下的任务,逐条带上子任务。
 //
-// 列表也带拆解步骤:AI 拆好的步骤要能在卡片上看到、进编辑弹窗修改,
+// 列表也带子任务:子任务要能在卡片上看到、进编辑弹窗修改,
 // 刷新页面后不能凭空消失。子任务用一次 ListSubtasksBatch 批量取回再按
 // parent_id 分组,避免每条 task 一次 SQL 的 N+1(默认 limit=100 时从
 // 101 次往返降到 2 次)。
@@ -46,7 +46,7 @@ func (o *Operations) List(status string, parentID *int64, limit, offset int) ([]
 
 // Get 返回 task 本体与子任务;不存在 → ErrNotFound。
 //
-// storage 的 GetTask 在无行时返回包装过的 ErrAITaskQueryFailed(不是
+// storage 的 GetTask 在无行时返回包装过的 ErrTaskQueryFailed(不是
 // sql.ErrNoRows),且原有 HTTP 契约是"任何取不到都算 404",故这里统一
 // 归为 ErrNotFound。
 func (o *Operations) Get(id int64) (*domain.TaskRow, []domain.SubtaskRow, error) {
@@ -57,11 +57,7 @@ func (o *Operations) Get(id int64) (*domain.TaskRow, []domain.SubtaskRow, error)
 	return task, subs, nil
 }
 
-// Create 直接建一条任务(绕过 AI),并一次性初始化 title / notes /
-// status / ai_status。
-//
-// issue #10:手动创建时用户自带 title,视为"用户编辑过" → 翻
-// user_edited_title=true,后续 append reparse 不覆盖用户起的标题。
+// Create 直接建一条任务,并一次性初始化 title / notes / status。
 func (o *Operations) Create(in CreateInput) (int64, error) {
 	title := in.Title
 	if strings.TrimSpace(title) == "" {
@@ -77,26 +73,17 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 	}
 	notes := in.Notes
 	active := domain.TaskStatusActive
-	userEdited := true
 	if err := o.store.UpdateTask(taskID, storage.TaskUpdateFields{
-		Title:           &title,
-		Notes:           &notes,
-		Status:          &active,
-		UserEditedTitle: &userEdited,
+		Title:  &title,
+		Notes:  &notes,
+		Status: &active,
 	}, 0); err != nil {
-		return 0, err
-	}
-	// ai_status 不在 TaskUpdateFields 里,单独写。
-	if err := o.store.SetAIStatus(taskID, domain.AIStatusDone, ""); err != nil {
 		return 0, err
 	}
 	return taskID, nil
 }
 
 // Update 按 patch 的指针语义更新任务,带乐观锁。
-//
-// user_edited_title 只在标题真正变化时置位 —— round-trip / 自动保存的
-// 同值 PATCH 不能把 flag 粘死。读旧值失败时保守不翻。
 func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (domain.TaskRow, error) {
 	fields := storage.TaskUpdateFields{
 		Notes:               patch.Notes,
@@ -112,17 +99,10 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (domain.
 		Pinned:              patch.Pinned,
 		OrderIndex:          patch.OrderIndex,
 		EstimatedMinutes:    patch.EstimatedMinutes,
-		UserEditedTitle:     patch.UserEditedTitle,
 	}
 	if patch.Title != nil && strings.TrimSpace(*patch.Title) != "" {
 		title := *patch.Title
 		fields.Title = &title
-		if cur, _, gerr := o.store.GetTask(id); gerr == nil && cur != nil {
-			if strings.TrimSpace(title) != strings.TrimSpace(cur.Title) {
-				edited := true
-				fields.UserEditedTitle = &edited
-			}
-		}
 	}
 	if err := o.store.UpdateTask(id, fields, version); err != nil {
 		return domain.TaskRow{}, mapStoreError(err)
@@ -137,7 +117,7 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (domain.
 	return *task, nil
 }
 
-// Delete 删除任务(级联子任务与 ai_jobs),带乐观锁。
+// Delete 删除任务(级联子任务),带乐观锁。
 func (o *Operations) Delete(id, version int64) error {
 	if err := o.store.DeleteTask(id, version); err != nil {
 		return mapStoreError(err)
@@ -220,8 +200,8 @@ type scoreRange struct {
 	max   int
 }
 
-// validContextTags 是 5 维调度评分 context_tag 的白名单;其他值视为
-// LLM 自由发挥的字符串,落到 general 以保证后续规则引擎判定可预测。
+// validContextTags 是 5 维调度评分 context_tag 的白名单;其他值落到
+// general 以保证后续规则引擎判定可预测。
 var validContextTags = map[string]bool{
 	"写作": true, "编码": true, "沟通": true, "学习": true, "杂事": true, "general": true,
 }
@@ -239,9 +219,8 @@ func checkScoreRange(r scoreRange, v *int) error {
 
 // PatchScores 部分更新 5 维评分,带乐观锁。
 //
-// 返回值:更新后的 task 行、X-LLM-Warning 用的 warning 文本(空表示无)。
 // 越界 → *ScoreRangeError;版本不符 → ErrVersionConflict。
-func (o *Operations) PatchScores(id int64, patch ScoresPatch, version int64) (domain.TaskRow, string, error) {
+func (o *Operations) PatchScores(id int64, patch ScoresPatch, version int64) (domain.TaskRow, error) {
 	for _, r := range []scoreRange{priorityScoreRange, urgencyScoreRange, energyRequiredRange} {
 		var v *int
 		switch r.field {
@@ -253,7 +232,7 @@ func (o *Operations) PatchScores(id int64, patch ScoresPatch, version int64) (do
 			v = patch.EnergyRequired
 		}
 		if err := checkScoreRange(r, v); err != nil {
-			return domain.TaskRow{}, "", err
+			return domain.TaskRow{}, err
 		}
 	}
 	fields := storage.TaskUpdateFields{
@@ -261,26 +240,24 @@ func (o *Operations) PatchScores(id int64, patch ScoresPatch, version int64) (do
 		UrgencyScore:   patch.UrgencyScore,
 		EnergyRequired: patch.EnergyRequired,
 	}
-	warning := ""
 	if patch.ContextTag != nil {
 		if !validContextTags[*patch.ContextTag] {
-			// LLM 输出非枚举值 → 兜底 general,同时通过响应头提示。
+			// 非枚举值 → 兜底 general。
 			general := "general"
 			fields.ContextTag = &general
-			warning = "context_tag fallback to general"
 		} else {
 			fields.ContextTag = patch.ContextTag
 		}
 	}
 	if err := o.store.UpdateTask(id, fields, version); err != nil {
-		return domain.TaskRow{}, "", mapStoreError(err)
+		return domain.TaskRow{}, mapStoreError(err)
 	}
 	task, _, err := o.store.GetTask(id)
 	if err != nil {
-		return domain.TaskRow{}, "", err
+		return domain.TaskRow{}, err
 	}
 	if task == nil {
-		return domain.TaskRow{}, "", ErrNotFound
+		return domain.TaskRow{}, ErrNotFound
 	}
-	return *task, warning, nil
+	return *task, nil
 }

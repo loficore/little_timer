@@ -15,7 +15,7 @@ func TestTaskStatus_Valid(t *testing.T) {
 		{"active", true},
 		{"done", true},
 		{"archived", true},
-		{"rejected", true},
+		{"rejected", false},
 		{"bogus", false},
 		{"", false},
 	}
@@ -26,9 +26,8 @@ func TestTaskStatus_Valid(t *testing.T) {
 	}
 }
 
-// TestTaskRow_JSONRoundTrip_AllScoreFields 验证 v11 新增字段
-// (Version / PriorityScore / UrgencyScore / EnergyRequired / ContextTag /
-// BlockedBy)参与 JSON 序列化与反序列化,且 BlockedBy 切片能完整往返。
+// TestTaskRow_JSONRoundTrip_AllScoreFields 验证 scores 与 v13 新字段参与
+// JSON 序列化与反序列化,且 BlockedBy 切片能完整往返。
 func TestTaskRow_JSONRoundTrip_AllScoreFields(t *testing.T) {
 	tr := TaskRow{
 		ID:             1,

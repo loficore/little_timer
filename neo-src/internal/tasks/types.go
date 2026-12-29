@@ -2,9 +2,8 @@
 //
 // 设计(issue #66):
 //   - HTTP handler 只做 JSON 绑定与 tasks.Error → HTTP 状态码映射;
-//   - 乐观锁(version 闸门)、user_edited_title 置位规则、三态字段语义
-//     集中在本包;
-//   - Store 由 storage.AITasksCrud 满足,handler 不再 import internal/storage。
+//   - 乐观锁(version 闸门)、三态字段语义集中在本包;
+//   - Store 由 storage.TaskStore 满足,handler 不再 import internal/storage。
 package tasks
 
 import (
@@ -43,16 +42,15 @@ var (
 	}
 )
 
-// Store 是本包依赖的持久化能力集合。storage.AITasksCrud 直接满足它。
+// Store 是本包依赖的持久化能力集合。storage.TaskStore 直接满足它。
 type Store interface {
-	CreateTask(rawText, source string) (int64, error)
+	CreateTask(title, source string) (int64, error)
 	GetTask(id int64) (*domain.TaskRow, []domain.SubtaskRow, error)
 	ListTasks(status string, parentID *int64, limit, offset int) ([]domain.TaskRow, error)
 	ListSubtasks(taskID int64) ([]domain.SubtaskRow, error)
 	ListSubtasksBatch(parentIDs []int64) (map[int64][]domain.SubtaskRow, error)
 	UpdateTask(id int64, fields storage.TaskUpdateFields, version int64) error
 	DeleteTask(id int64, version int64) error
-	SetAIStatus(taskID int64, status domain.AIStatus, errMsg string) error
 	CreateSubtask(taskID int64, title string, estMin int, dueDate *string, orderIndex int) (int64, error)
 	UpdateSubtask(id int64, fields storage.SubtaskUpdateFields, version int64) error
 	DeleteSubtask(id int64) error
@@ -77,9 +75,6 @@ type UpdatePatch struct {
 	Pinned              *bool
 	OrderIndex          *int64
 	EstimatedMinutes    *int64
-	// UserEditedTitle 是显式覆盖 user_edited_title 的入口(导入 / 测试用)。
-	// 正常 PATCH 不设置它,由 Title 变化推导。
-	UserEditedTitle *bool
 }
 
 // SubtaskInput 是 CreateSubtask 的入参。
@@ -98,7 +93,7 @@ type SubtaskPatch struct {
 	OrderIndex       *int64
 }
 
-// CreateInput 是 Create 的入参:直接建一条任务(绕过 AI)。
+// CreateInput 是 Create 的入参:直接建一条任务。
 type CreateInput struct {
 	Title  string
 	Notes  string
@@ -114,7 +109,7 @@ type TaskWithSubtasks struct {
 // ScoresPatch 是 PATCH /api/tasks/:id/scores 的用例级入参。
 //
 // 全部 *T,nil 表示"不动"。context_tag 非枚举值由 operation 兜底为
-// general 并返回 warning,由 adapter 转成 X-LLM-Warning 响应头。
+// general。
 type ScoresPatch struct {
 	PriorityScore  *int
 	UrgencyScore   *int

@@ -139,7 +139,7 @@ func TestTaskScoresUpdate_InvalidContextTag_FallsBack(t *testing.T) {
 		t.Errorf("response context_tag=%q, want %q", resp.ContextTag, "general")
 	}
 	// DB 真实值
-	row, _, err := a.SQLite.AITasks().GetTask(taskID)
+	row, _, err := a.SQLite.Tasks().GetTask(taskID)
 	if err != nil || row == nil {
 		t.Fatalf("get task: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestTaskScoresUpdate_OutOfRangeRejected(t *testing.T) {
 				t.Errorf("range = %v, want [%d %d]", resp.Range, tc.min, tc.max)
 			}
 			// 越界值不应落库(仍是默认 3/5/2)。
-			row, _, _ := a.SQLite.AITasks().GetTask(taskID)
+			row, _, _ := a.SQLite.Tasks().GetTask(taskID)
 			switch tc.field {
 			case "priority_score":
 				if row.PriorityScore != 3 {

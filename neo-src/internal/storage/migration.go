@@ -13,17 +13,7 @@ import (
 )
 
 // CurrentSchemaVersion 是本构建目标针对的 schema 版本。
-const CurrentSchemaVersion = 12
-
-// reconcileStuckThresholdSeconds 是 reconcileStuckInFlightJobs 判定 in-flight
-// 行"陈旧"的阈值。running 行看 started_at、queued 行看 created_at,均需
-// 早于 now - 此阈值才被清。设阈值的目的是避免 mid-runtime(运维脚本/CLI
-// 在 server 运行中调 Migrate)误杀近期活 job(issue #12)。
-//
-// 取 600s(10 分钟),与 WorkerPool.reclaimThresholdSeconds(300s)同量级
-// 但更保守:worker 启动时只 reclaim running 行,reconcile 额外覆盖滞留的
-// queued 行,阈值更大可降低把尚在正常处理中的行误判为陈旧的概率。
-const reconcileStuckThresholdSeconds = 600
+const CurrentSchemaVersion = 13
 
 // MigrationError 是迁移失败的类型化哨兵错误。
 type MigrationError string
@@ -90,14 +80,14 @@ const habitsRebuildV9SQL = `CREATE TABLE habits_new (
 );`
 
 // tasksTableSQL 是 v9 引入的统一任务树(待办与日程合一),自引用 parent_id。
+// v13:移除 AI 列，新增项目/完成时间/重复字段，状态收敛为 inbox/active/done/archived。
 const tasksTableSQL = `CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     parent_id INTEGER,
-    raw_text TEXT DEFAULT '',
     title TEXT NOT NULL DEFAULT '',
     notes TEXT DEFAULT '',
     status TEXT NOT NULL DEFAULT 'inbox'
-        CHECK(status IN ('inbox','active','done','archived','rejected')),
+        CHECK(status IN ('inbox','active','done','archived')),
     due_date TEXT,
     scheduled_start INTEGER,
     scheduled_end INTEGER,
@@ -105,10 +95,6 @@ const tasksTableSQL = `CREATE TABLE IF NOT EXISTS tasks (
     estimated_minutes INTEGER NOT NULL DEFAULT 0,
     order_index INTEGER NOT NULL DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'manual',
-    ai_status TEXT NOT NULL DEFAULT 'pending'
-        CHECK(ai_status IN ('pending','processing','done','error')),
-    ai_error TEXT,
-    user_edited_title INTEGER NOT NULL DEFAULT 0 CHECK(user_edited_title IN (0,1)),
     -- v11:乐观锁 + 5 维调度评分(见 scheduler 设计 §3.1)
     version INTEGER NOT NULL DEFAULT 0,
     priority_score INTEGER NOT NULL DEFAULT 3 CHECK(priority_score BETWEEN 1 AND 5),
@@ -116,55 +102,75 @@ const tasksTableSQL = `CREATE TABLE IF NOT EXISTS tasks (
     energy_required INTEGER NOT NULL DEFAULT 2 CHECK(energy_required BETWEEN 1 AND 3),
     context_tag TEXT NOT NULL DEFAULT 'general',
     blocked_by TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(blocked_by)),
+    -- v13:项目/完成时间/重复
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    completed_at TIMESTAMP,
+    recurrence_rule TEXT NOT NULL DEFAULT '',
+    recurrence_count INTEGER NOT NULL DEFAULT 0 CHECK(recurrence_count >= 0),
+    recurrence_until TEXT,
+    recurrence_series_id INTEGER,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    parsed_at TIMESTAMP,
     FOREIGN KEY (parent_id) REFERENCES tasks(id) ON DELETE CASCADE
 );`
 
-// aiJobsTableSQL 追踪 AI 拆解异步任务(调试/重放/状态机)。
-const aiJobsTableSQL = `CREATE TABLE IF NOT EXISTS ai_jobs (
+// tasksRebuildV13SQL 是 v12 → v13 迁移时用来替换旧 tasks 表的临时表。
+// 除表名为 tasks_new 外，列定义必须与 tasksTableSQL 保持一致。
+const tasksRebuildV13SQL = `CREATE TABLE tasks_new (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    task_id INTEGER NOT NULL,
-    provider TEXT NOT NULL,
-    model TEXT NOT NULL,
-    status TEXT NOT NULL
-        CHECK(status IN ('queued','running','success','failed')),
-    request_payload TEXT NOT NULL,
-    response_payload TEXT,
-    error_message TEXT,
-    input_tokens INTEGER,
-    output_tokens INTEGER,
-    attempts INTEGER NOT NULL DEFAULT 1,
-    mode TEXT NOT NULL DEFAULT 'append' CHECK(mode IN ('append','replace','review')),
-    started_at TIMESTAMP,
-    finished_at TIMESTAMP,
+    parent_id INTEGER,
+    title TEXT NOT NULL DEFAULT '',
+    notes TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'inbox'
+        CHECK(status IN ('inbox','active','done','archived')),
+    due_date TEXT,
+    scheduled_start INTEGER,
+    scheduled_end INTEGER,
+    pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+    estimated_minutes INTEGER NOT NULL DEFAULT 0,
+    order_index INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'manual',
+    version INTEGER NOT NULL DEFAULT 0,
+    priority_score INTEGER NOT NULL DEFAULT 3 CHECK(priority_score BETWEEN 1 AND 5),
+    urgency_score INTEGER NOT NULL DEFAULT 5 CHECK(urgency_score BETWEEN 1 AND 10),
+    energy_required INTEGER NOT NULL DEFAULT 2 CHECK(energy_required BETWEEN 1 AND 3),
+    context_tag TEXT NOT NULL DEFAULT 'general',
+    blocked_by TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(blocked_by)),
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    completed_at TIMESTAMP,
+    recurrence_rule TEXT NOT NULL DEFAULT '',
+    recurrence_count INTEGER NOT NULL DEFAULT 0 CHECK(recurrence_count >= 0),
+    recurrence_until TEXT,
+    recurrence_series_id INTEGER,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (parent_id) REFERENCES tasks(id) ON DELETE CASCADE
 );`
 
-// dailySweepLogTableSQL 是 GTD Daily Sweep 的同日去重日志(v12)。date 为
-// 本地时区的 YYYY-MM-DD;cron 触发前查此表,手动触发不查。
-const dailySweepLogTableSQL = `CREATE TABLE IF NOT EXISTS daily_sweep_log (
-    date TEXT PRIMARY KEY,
-    swept_at TIMESTAMP NOT NULL,
-    source TEXT NOT NULL CHECK(source IN ('cron','manual'))
-);`
-
-// adoptionsTableSQL 是 GTD Review 的用户采纳审计(v12)。change_id 是 AI 提议里
-// 的全局唯一 id(LLM 生成 UUID v4,缺失时 ValidateReviewResult 用
-// taskID-jobID-index 兜底)。idx_adoptions_idempotent(见 indexes)保证
-// (ai_job_id, change_id) 重复采纳只落一行。
-const adoptionsTableSQL = `CREATE TABLE IF NOT EXISTS adoptions (
+// projectsTableSQL / tagsTableSQL / taskTagsTableSQL 是 v13 待办模型的新表。
+const projectsTableSQL = `CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    task_id INTEGER NOT NULL,
-    ai_job_id INTEGER NOT NULL,
-    change_id TEXT NOT NULL,
-    version_before INTEGER NOT NULL,
-    version_after INTEGER NOT NULL,
-    applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
-    FOREIGN KEY (ai_job_id) REFERENCES ai_jobs(id) ON DELETE CASCADE
+    name TEXT NOT NULL UNIQUE CHECK(length(name) BETWEEN 1 AND 100),
+    color TEXT NOT NULL DEFAULT '#6366f1',
+    order_index INTEGER NOT NULL DEFAULT 0,
+    archived_at TIMESTAMP,
+    version INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);`
+
+const tagsTableSQL = `CREATE TABLE IF NOT EXISTS tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK(length(name) BETWEEN 1 AND 50),
+    color TEXT NOT NULL DEFAULT '#64748b',
+    version INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);`
+
+const taskTagsTableSQL = `CREATE TABLE IF NOT EXISTS task_tags (
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    tag_id  INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (task_id, tag_id)
 );`
 
 const sessionsTableSQL = `CREATE TABLE IF NOT EXISTS sessions (
@@ -180,6 +186,7 @@ const sessionsTableSQL = `CREATE TABLE IF NOT EXISTS sessions (
 const timerSessionsTableSQL = `CREATE TABLE IF NOT EXISTS timer_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     habit_id INTEGER,
+    task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
     mode TEXT NOT NULL CHECK(mode IN ('countdown', 'stopwatch')),
     started_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -214,9 +221,6 @@ const settingsTableSQL = `CREATE TABLE IF NOT EXISTS settings (
  log_level TEXT NOT NULL CHECK(length(log_level) <= 10),
  log_enable_timestamp BOOLEAN NOT NULL DEFAULT 1,
  log_tick_interval INTEGER NOT NULL DEFAULT 1000 CHECK(log_tick_interval >= 100 AND log_tick_interval <= 10000),
- -- v12:GTD Daily Sweep 触发配置(enabled + HH:MM 本地时刻;时间格式由应用层校验)
- daily_sweep_enabled INTEGER NOT NULL DEFAULT 1 CHECK(daily_sweep_enabled IN (0,1)),
- daily_sweep_time TEXT NOT NULL DEFAULT '08:00',
  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);`
 
 // requiredTables 列出 verifyTablesExist 检查的表。任何变动都必须两边同步。
@@ -224,14 +228,14 @@ var requiredTables = []string{
 	"habit_sets",
 	"habits",
 	"sessions",
+	"projects",
+	"tags",
+	"tasks",
+	"task_tags",
 	"timer_sessions",
 	"settings",
 	"schema_version",
 	"backup_config",
-	"tasks",
-	"ai_jobs",
-	"daily_sweep_log",
-	"adoptions",
 }
 
 // indexes 与 schema 一同创建，用于查询性能。
@@ -248,19 +252,16 @@ var indexes = []struct {
 	{"idx_health_check_status", "CREATE INDEX IF NOT EXISTS idx_health_check_status ON health_check(status);"},
 	{"idx_timer_sessions_habit_id", "CREATE INDEX IF NOT EXISTS idx_timer_sessions_habit_id ON timer_sessions(habit_id);"},
 	{"idx_timer_sessions_is_running", "CREATE INDEX IF NOT EXISTS idx_timer_sessions_is_running ON timer_sessions(is_running);"},
+	{"idx_timer_sessions_task", "CREATE INDEX IF NOT EXISTS idx_timer_sessions_task ON timer_sessions(task_id);"},
+	{"idx_timer_sessions_started", "CREATE INDEX IF NOT EXISTS idx_timer_sessions_started ON timer_sessions(started_at);"},
 	{"idx_tasks_parent", "CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id, order_index);"},
 	{"idx_tasks_status", "CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);"},
-	{"idx_tasks_ai_status", "CREATE INDEX IF NOT EXISTS idx_tasks_ai_status ON tasks(ai_status, created_at);"},
 	{"idx_tasks_scheduled", "CREATE INDEX IF NOT EXISTS idx_tasks_scheduled ON tasks(scheduled_start);"},
-	{"idx_ai_jobs_task_id", "CREATE INDEX IF NOT EXISTS idx_ai_jobs_task_id ON ai_jobs(task_id, created_at);"},
-	// worker 空转探测 / claim 的取值路径:WHERE status='queued' ORDER BY created_at。
-	{"idx_ai_jobs_status_created", "CREATE INDEX IF NOT EXISTS idx_ai_jobs_status_created ON ai_jobs(status, created_at);"},
-	// 部分 UNIQUE 索引:同一 task 至多一个 queued/running job,堵住
-	// reparse 的 TOCTOU 并发(handler 转 409)。
-	{"idx_ai_jobs_in_flight", "CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_jobs_in_flight ON ai_jobs(task_id) WHERE status IN ('queued','running');"},
-	// v12:adopt 多端幂等兜底 — handler 命中 (ai_job_id, change_id) 重复时返 200,
-	// DB 层 UNIQUE 是并发竞态的最后防线。
-	{"idx_adoptions_idempotent", "CREATE UNIQUE INDEX IF NOT EXISTS idx_adoptions_idempotent ON adoptions(ai_job_id, change_id);"},
+	// v13:项目/完成时间/重复系列查询索引。
+	{"idx_tasks_project", "CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);"},
+	{"idx_tasks_completed_at", "CREATE INDEX IF NOT EXISTS idx_tasks_completed_at ON tasks(completed_at);"},
+	{"idx_tasks_series", "CREATE INDEX IF NOT EXISTS idx_tasks_series ON tasks(recurrence_series_id);"},
+	{"idx_task_tags_tag", "CREATE INDEX IF NOT EXISTS idx_task_tags_tag ON task_tags(tag_id);"},
 }
 
 // backupConfigTableSQL 是 v7 的 backup_config 表（带 v8 凭据列）。
@@ -352,14 +353,10 @@ func (m *MigrationManager) CheckAndMigrate() error {
 	if err := m.verifyTablesExist(); err != nil {
 		return err
 	}
-	// 幂等的 v8 → v9 升级:重建 habits(set_id 可空)、补 settings llm 列、
-	// 创建 tasks/ai_jobs 索引。对全新 DB 这些检查全部 no-op。
+	// 幂等的 v8 → v9 升级:重建 habits(set_id 可空) + 兜底建索引。
+	// 对全新 DB 这些检查全部 no-op。(v9 曾添加的 llm_* 列已在 v13 移除，
+	// 不再补写。)
 	if err := m.migrateV8ToV9(); err != nil {
-		return err
-	}
-	// 幂等的 v9 → v10 升级:为 tasks/ai_jobs 补 v10 新列(fresh DB 已通过
-	// tasksTableSQL/aiJobsTableSQL 包含这些列,addColumnIfMissing 会自动跳过)。
-	if err := m.migrateV9ToV10(); err != nil {
 		return err
 	}
 	// 幂等的 v10 → v11 升级:tasks 补 version + 5 维评分列(fresh DB 走
@@ -367,10 +364,9 @@ func (m *MigrationManager) CheckAndMigrate() error {
 	if err := m.migrateV10ToV11(); err != nil {
 		return err
 	}
-	// 幂等的 v11 → v12 升级:建 daily_sweep_log / adoptions 两表 + 幂等索引,
-	// settings 补 daily_sweep_enabled / daily_sweep_time 两列(fresh DB 走
-	// settingsTableSQL/createTables 已含,本步骤为 no-op)。
-	if err := m.migrateV11ToV12(); err != nil {
+	// 幂等的 v12 → v13 升级:删除 AI 表/列/索引，重建 tasks，新增待办模型
+	// 表/列/索引。fresh DB 走 createTables 已是 v13，本步骤为 no-op。
+	if err := m.migrateV12ToV13(); err != nil {
 		return err
 	}
 
@@ -379,25 +375,6 @@ func (m *MigrationManager) CheckAndMigrate() error {
 	// 但未来按版本分派的迁移会误分类)。fresh DB 已在上面写过,不重复写。
 	if currentVersion != 0 && currentVersion < CurrentSchemaVersion {
 		return m.setSchemaVersion(CurrentSchemaVersion)
-	}
-	return nil
-}
-
-// migrateV9ToV10 把 v9 DB 幂等地带到 v10:补 tasks.user_edited_title
-// 与 ai_jobs.mode 两列。fresh DB 走 tasksTableSQL/aiJobsTableSQL 已含
-// 这些列,addColumnIfMissing 会自动跳过。
-//
-// 注:SQLite 不允许 ADD COLUMN 含列级 CHECK 约束(只允许 NULL/NOT NULL/DEFAULT
-// 等表约束);upgrade DB 仅加列 + DEFAULT,不补 CHECK。fresh DB 的建表语句含
-// CHECK,值由应用层保证。
-func (m *MigrationManager) migrateV9ToV10() error {
-	if err := m.addColumnIfMissing("tasks", "user_edited_title",
-		"INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return fmt.Errorf("%w: add tasks.user_edited_title: %w", ErrMigrationFailed, err)
-	}
-	if err := m.addColumnIfMissing("ai_jobs", "mode",
-		"TEXT NOT NULL DEFAULT 'append'"); err != nil {
-		return fmt.Errorf("%w: add ai_jobs.mode: %w", ErrMigrationFailed, err)
 	}
 	return nil
 }
@@ -437,38 +414,137 @@ func (m *MigrationManager) migrateV10ToV11() error {
 	return nil
 }
 
-// migrateV11ToV12 把 v11 DB 幂等地带到 v12:
-//   - 建 daily_sweep_log / adoptions 两表(IF NOT EXISTS);
-//   - 建 idx_adoptions_idempotent UNIQUE(ai_job_id, change_id) 幂等索引;
-//   - settings 补 daily_sweep_enabled / daily_sweep_time 两列。
+// migrateV12ToV13 把 v12 DB 幂等地带到 v13:
+//   - 建 projects / tags / task_tags 新表；
+//   - 删除 AI 索引与 ai_jobs / adoptions / daily_sweep_log 表；
+//   - 重建 tasks（移除 AI 列、新增待办列、rejected → archived）；
+//   - timer_sessions 新增可空 task_id 外键列；
+//   - settings 删除 llm_* / daily_sweep_* 废弃列；
+//   - 幂等创建 v13 索引。
 //
-// fresh DB 走 createTables(两表已在 steps 内)/ settingsTableSQL(两列已含),
-// 故本步骤为 no-op。daily_sweep_time 不加列级 CHECK —— HH:MM 需逐字符语义,
-// 应用层正则校验更可靠(参 migrateV9ToV10 注释与 delta §2)。
-func (m *MigrationManager) migrateV11ToV12() error {
+// 所有步骤均带存在性检查，对 fresh DB（已是 v13）以及重复调用均为 no-op。
+func (m *MigrationManager) migrateV12ToV13() error {
+	// 1. 新表（IF NOT EXISTS，幂等）。
 	for _, s := range []struct {
 		name string
 		sql  string
 	}{
-		{"daily_sweep_log", dailySweepLogTableSQL},
-		{"adoptions", adoptionsTableSQL},
+		{"projects", projectsTableSQL},
+		{"tags", tagsTableSQL},
+		{"task_tags", taskTagsTableSQL},
 	} {
 		if _, err := m.db.Exec(s.sql); err != nil {
 			return fmt.Errorf("%w: create %s: %w", ErrTableCreationFailed, s.name, err)
 		}
 	}
-	if _, err := m.db.Exec(
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_adoptions_idempotent ON adoptions(ai_job_id, change_id);",
-	); err != nil {
-		return fmt.Errorf("%w: create idx_adoptions_idempotent: %w", ErrMigrationFailed, err)
+
+	// 2. 删除 AI 相关索引（再删表；IF EXISTS 幂等）。
+	for _, idx := range []string{
+		"idx_tasks_ai_status",
+		"idx_ai_jobs_task_id",
+		"idx_ai_jobs_status_created",
+		"idx_ai_jobs_in_flight",
+		"idx_adoptions_idempotent",
+	} {
+		if _, err := m.db.Exec("DROP INDEX IF EXISTS " + idx + ";"); err != nil {
+			return fmt.Errorf("%w: drop index %s: %w", ErrMigrationFailed, idx, err)
+		}
 	}
-	if err := m.addColumnIfMissing("settings", "daily_sweep_enabled",
-		"INTEGER NOT NULL DEFAULT 1 CHECK(daily_sweep_enabled IN (0,1))"); err != nil {
-		return fmt.Errorf("%w: add settings.daily_sweep_enabled: %w", ErrMigrationFailed, err)
+
+	// 3. 删除 AI 相关表（adoptions 先于 ai_jobs，避免外键引用顺序问题）。
+	for _, table := range []string{"adoptions", "ai_jobs", "daily_sweep_log"} {
+		if _, err := m.db.Exec("DROP TABLE IF EXISTS " + table + ";"); err != nil {
+			return fmt.Errorf("%w: drop table %s: %w", ErrMigrationFailed, table, err)
+		}
 	}
-	if err := m.addColumnIfMissing("settings", "daily_sweep_time",
-		"TEXT NOT NULL DEFAULT '08:00'"); err != nil {
-		return fmt.Errorf("%w: add settings.daily_sweep_time: %w", ErrMigrationFailed, err)
+
+	// 4. 重建 tasks（以 ai_status 是否存在判定是否需要重建，保证幂等）。
+	hasAI, err := m.columnExists("tasks", "ai_status")
+	if err != nil {
+		return fmt.Errorf("%w: inspect tasks: %w", ErrMigrationFailed, err)
+	}
+	if hasAI {
+		if err := m.rebuildTasksV13(); err != nil {
+			return err
+		}
+	}
+
+	// 5. timer_sessions.task_id（可空外键）。
+	if err := m.addColumnIfMissing("timer_sessions", "task_id",
+		"INTEGER REFERENCES tasks(id) ON DELETE SET NULL"); err != nil {
+		return fmt.Errorf("%w: add timer_sessions.task_id: %w", ErrMigrationFailed, err)
+	}
+
+	// 6. settings 删除已废弃的 LLM / Daily Sweep 列（逐列存在性检查）。
+	for _, col := range []string{
+		"llm_provider", "llm_base_url", "llm_model", "llm_api_key_encrypted",
+		"llm_max_tokens", "llm_timeout_seconds",
+		"daily_sweep_enabled", "daily_sweep_time",
+	} {
+		if err := m.dropColumnIfExists("settings", col); err != nil {
+			return fmt.Errorf("%w: drop settings.%s: %w", ErrMigrationFailed, col, err)
+		}
+	}
+
+	// 7. v13 索引（IF NOT EXISTS，幂等）。
+	for _, sql := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id, order_index);",
+		"CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);",
+		"CREATE INDEX IF NOT EXISTS idx_tasks_scheduled ON tasks(scheduled_start);",
+		"CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);",
+		"CREATE INDEX IF NOT EXISTS idx_tasks_completed_at ON tasks(completed_at);",
+		"CREATE INDEX IF NOT EXISTS idx_tasks_series ON tasks(recurrence_series_id);",
+		"CREATE INDEX IF NOT EXISTS idx_task_tags_tag ON task_tags(tag_id);",
+		"CREATE INDEX IF NOT EXISTS idx_timer_sessions_task ON timer_sessions(task_id);",
+		"CREATE INDEX IF NOT EXISTS idx_timer_sessions_started ON timer_sessions(started_at);",
+	} {
+		if _, err := m.db.Exec(sql); err != nil {
+			return fmt.Errorf("%w: create v13 index: %w", ErrMigrationFailed, err)
+		}
+	}
+	return nil
+}
+
+// rebuildTasksV13 用 SQLite 标准"建新表 → 拷数据 → 删旧表 → 改名"手法
+// 把 tasks 升级到 v13 形态（去 AI 列、加待办列、rejected → archived）。
+// 在单连接上关闭外键后执行，避免自引用 FK 与 task_tags 引用在 DROP 时受阻。
+func (m *MigrationManager) rebuildTasksV13() error {
+	conn, err := m.db.Conn(context.Background())
+	if err != nil {
+		return fmt.Errorf("%w: acquire conn: %w", ErrMigrationFailed, err)
+	}
+	defer conn.Close()
+
+	stmts := []string{
+		`PRAGMA foreign_keys = OFF;`,
+		`BEGIN;`,
+		tasksRebuildV13SQL,
+		`INSERT INTO tasks_new (
+		    id, parent_id, title, notes, status, due_date,
+		    scheduled_start, scheduled_end, pinned, estimated_minutes,
+		    order_index, source, version, priority_score, urgency_score,
+		    energy_required, context_tag, blocked_by, created_at, updated_at)
+		 SELECT
+		    id, parent_id, title, notes,
+		    CASE WHEN status = 'rejected' THEN 'archived' ELSE status END,
+		    due_date, scheduled_start, scheduled_end, pinned, estimated_minutes,
+		    order_index, source, version, priority_score, urgency_score,
+		    energy_required, context_tag, blocked_by, created_at, updated_at
+		 FROM tasks;`,
+		`DROP TABLE tasks;`,
+		`ALTER TABLE tasks_new RENAME TO tasks;`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id, order_index);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_scheduled ON tasks(scheduled_start);`,
+		`COMMIT;`,
+		`PRAGMA foreign_keys = ON;`,
+	}
+	for _, s := range stmts {
+		if _, err := conn.ExecContext(context.Background(), s); err != nil {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK;`)
+			_, _ = conn.ExecContext(context.Background(), `PRAGMA foreign_keys = ON;`)
+			return fmt.Errorf("%w: rebuild tasks (%s): %w", ErrMigrationFailed, firstLine(s), err)
+		}
 	}
 	return nil
 }
@@ -495,38 +571,6 @@ func (m *MigrationManager) setSchemaVersion(version int) error {
 	return err
 }
 
-// reconcileStuckInFlightJobs 在创建 idx_ai_jobs_in_flight 部分 UNIQUE 索引
-// 前调用:若同一 task 已存在多个 queued/running ai_jobs(索引是
-// UNIQUE(task_id) WHERE status IN ('queued','running'),故仅同 task 多行会
-// 触发冲突),把陈旧行 UPDATE 为 failed + finished_at,避免 UNIQUE 索引创建
-// 失败被吞掉(reviewer M2)。
-//
-// 只清真正陈旧的行(running 看 started_at、queued 看 created_at),均需
-// 早于 reconcileStuckThresholdSeconds,避免 mid-runtime 误杀近期 in-flight
-// 活 job(issue #12:若未来某个运维脚本/CLI 在 server 运行中调 Migrate,
-// 无阈值版本会把活 job 标 failed + finished)。幂等;若没有 stuck 行,
-// 影响 0 行。
-func (m *MigrationManager) reconcileStuckInFlightJobs() error {
-	res, err := m.db.Exec(
-		fmt.Sprintf(
-			`UPDATE ai_jobs
-			 SET status = 'failed',
-			     finished_at = CURRENT_TIMESTAMP,
-			     error_message = 'reconciled before idx_ai_jobs_in_flight: stale queued/running'
-			 WHERE (status = 'queued'  AND created_at < datetime('now', '-%d seconds'))
-			    OR (status = 'running' AND started_at < datetime('now', '-%d seconds'));`,
-			reconcileStuckThresholdSeconds, reconcileStuckThresholdSeconds,
-		),
-	)
-	if err != nil {
-		return err
-	}
-	if affected, _ := res.RowsAffected(); affected > 0 {
-		slog.Info("migration.reconcile in-flight jobs", "affected", affected)
-	}
-	return nil
-}
-
 // createTables 执行 schema 中的每条 CREATE TABLE，然后是索引，
 // 最后播种默认 settings 行。
 //
@@ -541,12 +585,12 @@ func (m *MigrationManager) createTables() error {
 		{"habit_sets", habitSetsTableSQL},
 		{"habits", habitsTableSQL},
 		{"sessions", sessionsTableSQL},
+		{"projects", projectsTableSQL},
+		{"tags", tagsTableSQL},
+		{"tasks", tasksTableSQL},
+		{"task_tags", taskTagsTableSQL},
 		{"timer_sessions", timerSessionsTableSQL},
 		{"settings", settingsTableSQL},
-		{"tasks", tasksTableSQL},
-		{"ai_jobs", aiJobsTableSQL},
-		{"daily_sweep_log", dailySweepLogTableSQL},
-		{"adoptions", adoptionsTableSQL},
 	}
 	for _, s := range steps {
 		if _, err := m.db.Exec(s.sql); err != nil {
@@ -554,7 +598,6 @@ func (m *MigrationManager) createTables() error {
 		}
 	}
 
-	// 索引 —— idx_ai_jobs_in_flight 是 TOCTOU 兜底,失败必须传播(其余尽力而为)。
 	if err := m.createIndexes(); err != nil {
 		return err
 	}
@@ -565,24 +608,11 @@ func (m *MigrationManager) createTables() error {
 	return nil
 }
 
-// createIndexes 创建 indexes 中的全部索引。idx_ai_jobs_in_flight(部分
-// UNIQUE:UNIQUE(task_id) WHERE status IN ('queued','running'))失败会先
-// reconcile 同一 task 的陈旧 queued/running 行后重试,仍失败则传播错误
-// (reviewer M2:这条索引是 TOCTOU 兜底,静默失败会让整个防御失效)。
-// 其余索引为尽力而为,失败不致命。
+// createIndexes 创建 indexes 中的全部索引（尽力而为，失败记日志不致命；
+// 迁移关键路径会在 migrateV12ToV13 中显式创建并传播错误）。
 func (m *MigrationManager) createIndexes() error {
 	for _, idx := range indexes {
 		if _, err := m.db.Exec(idx.SQL); err != nil {
-			if idx.Name == "idx_ai_jobs_in_flight" {
-				if rerr := m.reconcileStuckInFlightJobs(); rerr != nil {
-					return fmt.Errorf("%w: create %s: %w", ErrMigrationFailed, idx.Name, rerr)
-				}
-				if _, err2 := m.db.Exec(idx.SQL); err2 != nil {
-					return fmt.Errorf("%w: create %s after reconcile: %w", ErrMigrationFailed, idx.Name, err2)
-				}
-				continue
-			}
-			// 其余索引尽力而为,记日志但不让迁移失败。
 			slog.Warn("migration.index skipped", "index", idx.Name, "error", err.Error())
 		}
 	}
@@ -649,36 +679,23 @@ func (m *MigrationManager) recreateSingleTable(name string) error {
 	case "tasks":
 		_, err := m.db.Exec(tasksTableSQL)
 		return err
-	case "ai_jobs":
-		_, err := m.db.Exec(aiJobsTableSQL)
+	case "projects":
+		_, err := m.db.Exec(projectsTableSQL)
 		return err
-	case "daily_sweep_log":
-		_, err := m.db.Exec(dailySweepLogTableSQL)
+	case "tags":
+		_, err := m.db.Exec(tagsTableSQL)
 		return err
-	case "adoptions":
-		_, err := m.db.Exec(adoptionsTableSQL)
+	case "task_tags":
+		_, err := m.db.Exec(taskTagsTableSQL)
 		return err
 	default:
 		return fmt.Errorf("%w: unknown table %s", ErrTableCreationFailed, name)
 	}
 }
 
-// v8 → v9 升级中要在既有数据库上追加的 settings 列。fresh DB 在 createTables
-// 里走 settingsTableSQL(本版本已包含这些列),所以这里只覆盖已有 settings 表。
-var v9SettingsColumns = []struct {
-	name string
-	def  string
-}{
-	{"llm_provider", "TEXT NOT NULL DEFAULT 'openai_compat'"},
-	{"llm_model", "TEXT NOT NULL DEFAULT 'deepseek-chat'"},
-	{"llm_api_key_encrypted", "BLOB"},
-	{"llm_base_url", "TEXT NOT NULL DEFAULT ''"},
-	{"llm_max_tokens", "INTEGER NOT NULL DEFAULT 2048"},
-	{"llm_timeout_seconds", "INTEGER NOT NULL DEFAULT 30"},
-}
-
-// migrateV8ToV9 把 v8 数据库带到 v9 状态。所有操作都是幂等的，fresh DB
-// (已经按 v9 schema 建表) 上调用也是 no-op。
+// migrateV8ToV9 把 v8 数据库带到 v9 状态（仅保留 habits.set_id 可空重建与
+// 索引兜底；v9 曾添加的 llm_* 列已在 v13 移除，不再补写）。所有操作都是
+// 幂等的，fresh DB 上调用也是 no-op。
 func (m *MigrationManager) migrateV8ToV9() error {
 	// 1. habits.set_id 由 NOT NULL 变为可空。SQLite 无法 ALTER COLUMN，
 	//    唯一办法是建新表 → 拷数据 → 改名。先检查是否需要。
@@ -692,15 +709,7 @@ func (m *MigrationManager) migrateV8ToV9() error {
 		}
 	}
 
-	// 2. settings 补 llm 列。fresh DB 上这些列已存在,addColumnIfMissing 会
-	//    自动跳过。
-	for _, c := range v9SettingsColumns {
-		if err := m.addColumnIfMissing("settings", c.name, c.def); err != nil {
-			return fmt.Errorf("%w: add settings.%s: %w", ErrMigrationFailed, c.name, err)
-		}
-	}
-
-	// 3. 兜底建索引(新表可能由 verifyTablesExist 重建,索引不会跟着重建)。
+	// 2. 兜底建索引(新表可能由 verifyTablesExist 重建,索引不会跟着重建)。
 	if err := m.createIndexes(); err != nil {
 		return err
 	}
@@ -732,11 +741,11 @@ func (m *MigrationManager) columnIsNullable(table, column string) (bool, error) 
 	return false, fmt.Errorf("column %s.%s not found", table, column)
 }
 
-// addColumnIfMissing 在指定表上添加一列;若列已存在则 no-op。
-func (m *MigrationManager) addColumnIfMissing(table, column, def string) error {
+// columnExists 通过 PRAGMA table_info 检查指定表的列是否存在。
+func (m *MigrationManager) columnExists(table, column string) (bool, error) {
 	rows, err := m.db.Query(`PRAGMA table_info(` + table + `);`)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -744,16 +753,42 @@ func (m *MigrationManager) addColumnIfMissing(table, column, def string) error {
 		var name, ctype string
 		var dflt sql.NullString
 		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return err
+			return false, err
 		}
 		if name == column {
-			return nil
+			return true, nil
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+// addColumnIfMissing 在指定表上添加一列;若列已存在则 no-op。
+func (m *MigrationManager) addColumnIfMissing(table, column, def string) error {
+	exists, err := m.columnExists(table, column)
+	if err != nil {
 		return err
 	}
+	if exists {
+		return nil
+	}
 	_, err = m.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s;`, table, column, def))
+	return err
+}
+
+// dropColumnIfExists 在指定表上删除一列;若列不存在则 no-op。
+// SQLite ≥3.35 支持 ALTER TABLE ... DROP COLUMN（go-sqlite3 内置 3.45+）。
+func (m *MigrationManager) dropColumnIfExists(table, column string) error {
+	exists, err := m.columnExists(table, column)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	_, err = m.db.Exec(fmt.Sprintf(`ALTER TABLE %s DROP COLUMN %s;`, table, column))
 	return err
 }
 

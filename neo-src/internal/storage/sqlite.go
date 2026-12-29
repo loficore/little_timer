@@ -61,7 +61,7 @@ type SqliteManager struct {
 	habitSets *HabitSetCrud
 	habits    *HabitCrud
 	timers    *TimerSessionCrud
-	aiTasks   *AITasksCrud
+	tasks     *TaskStore
 
 	db *sql.DB // Open() 成功前为 nil
 }
@@ -83,7 +83,7 @@ func (m *SqliteManager) Init(dbPath string) *SqliteManager {
 	m.habitSets = NewHabitSetCrud()
 	m.habits = NewHabitCrud()
 	m.timers = NewTimerSessionCrud()
-	m.aiTasks = NewAITasksCrud()
+	m.tasks = NewTaskStore()
 	return m
 }
 
@@ -122,7 +122,7 @@ func (m *SqliteManager) Open() error {
 	// 连接参数走 DSN：mattn/go-sqlite3 在**每条**连接建立时执行这些
 	// PRAGMA。此前用 db.Exec("PRAGMA foreign_keys = ON") 只作用于当时
 	// 借出的那一条物理连接 —— 连接池后续新建的连接外键是 OFF，
-	// tasks / sessions / adoptions 的外键约束会静默失效。
+	// tasks / sessions / task_tags 的外键约束会静默失效。
 	//
 	//   _foreign_keys=on   每条连接都开外键
 	//   _journal_mode=WAL  读写不互相阻塞（WAL 是库文件的持久属性）
@@ -158,7 +158,7 @@ func (m *SqliteManager) Open() error {
 	m.habitSets.SetDB(db)
 	m.habits.SetDB(db)
 	m.timers.SetDB(db)
-	m.aiTasks.SetDB(db)
+	m.tasks.SetDB(db)
 
 	log.Info("storage.open", "db_path", m.dbPath)
 	return nil
@@ -191,7 +191,7 @@ func (m *SqliteManager) Close() error {
 	m.habitSets.SetDB(nil)
 	m.habits.SetDB(nil)
 	m.timers.SetDB(nil)
-	m.aiTasks.SetDB(nil)
+	m.tasks.SetDB(nil)
 	return err
 }
 
@@ -219,8 +219,8 @@ func (m *SqliteManager) Habits() *HabitCrud { return m.habits }
 // Timers 返回 timer-sessions 子模块。
 func (m *SqliteManager) Timers() *TimerSessionCrud { return m.timers }
 
-// AITasks 返回 tasks / task_subtasks / ai_jobs 子模块。
-func (m *SqliteManager) AITasks() *AITasksCrud { return m.aiTasks }
+// Tasks 返回 tasks / 子任务子模块。
+func (m *SqliteManager) Tasks() *TaskStore { return m.tasks }
 
 // IsOpen 报告底层 *sql.DB 是否已连接。
 func (m *SqliteManager) IsOpen() bool { return m.db != nil }

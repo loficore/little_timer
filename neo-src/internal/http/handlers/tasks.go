@@ -1,8 +1,7 @@
 // Package handlers —— /api/tasks/* 与 /api/tasks/:id/subtasks/* 端点。
 //
 // 本文件只做 transport 绑定:JSON 三态探测、URL 参数解析、tasks.Error →
-// HTTP 状态码映射。乐观锁、user_edited_title 规则、字段语义全在
-// internal/tasks(issue #66)。
+// HTTP 状态码映射。乐观锁、字段语义全在 internal/tasks(issue #66)。
 package handlers
 
 import (
@@ -24,7 +23,6 @@ import (
 type TaskDTO struct {
 	ID               int64   `json:"id"`
 	ParentID         *int64  `json:"parent_id,omitempty"`
-	RawText          string  `json:"raw_text,omitempty"`
 	Title            string  `json:"title"`
 	Notes            string  `json:"notes,omitempty"`
 	Status           string  `json:"status"`
@@ -35,9 +33,6 @@ type TaskDTO struct {
 	EstimatedMinutes int64   `json:"estimated_minutes"`
 	OrderIndex       int64   `json:"order_index"`
 	Source           string  `json:"source"`
-	AIStatus         string  `json:"ai_status"`
-	AIError          string  `json:"ai_error,omitempty"`
-	UserEditedTitle  bool    `json:"user_edited_title"`
 	// v11:5 维调度评分 + 乐观锁版本号(见 scheduler 设计 §3.1)。BlockedBy
 	// 为空切片时 omitempty 不出现在 JSON 里,与 domain.TaskRow 对齐。
 	Version        int64        `json:"version"`
@@ -49,7 +44,6 @@ type TaskDTO struct {
 	Subtasks       []SubtaskDTO `json:"subtasks,omitempty"`
 	CreatedAt      string       `json:"created_at"`
 	UpdatedAt      string       `json:"updated_at"`
-	ParsedAt       *string      `json:"parsed_at,omitempty"`
 }
 
 // SubtaskDTO 是子任务的出参形状。
@@ -68,7 +62,6 @@ func toTaskDTO(t *domain.TaskRow, subs []domain.SubtaskRow) TaskDTO {
 	dto := TaskDTO{
 		ID:               t.ID,
 		ParentID:         t.ParentID,
-		RawText:          t.RawText,
 		Title:            t.Title,
 		Notes:            t.Notes,
 		Status:           string(t.Status),
@@ -79,9 +72,6 @@ func toTaskDTO(t *domain.TaskRow, subs []domain.SubtaskRow) TaskDTO {
 		EstimatedMinutes: t.EstimatedMinutes,
 		OrderIndex:       t.OrderIndex,
 		Source:           t.Source,
-		AIStatus:         string(t.AIStatus),
-		AIError:          t.AIError,
-		UserEditedTitle:  t.UserEditedTitle,
 		Version:          t.Version,
 		PriorityScore:    t.PriorityScore,
 		UrgencyScore:     t.UrgencyScore,
@@ -90,10 +80,6 @@ func toTaskDTO(t *domain.TaskRow, subs []domain.SubtaskRow) TaskDTO {
 		BlockedBy:        t.BlockedBy,
 		CreatedAt:        t.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
 		UpdatedAt:        t.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
-	}
-	if t.ParsedAt != nil {
-		s := t.ParsedAt.Format("2006-01-02T15:04:05Z07:00")
-		dto.ParsedAt = &s
 	}
 	for _, s := range subs {
 		// 复用唯一转换函数，避免这里漏字段（曾经漏了 version，导致前端拿到 0
@@ -109,10 +95,10 @@ func taskDTOFromRow(t *domain.TaskRow) TaskDTO {
 	return toTaskDTO(t, nil)
 }
 
-// taskOps 返回任务用例层。Store 由 storage.AITasksCrud 直接满足,构造
+// taskOps 返回任务用例层。Store 由 storage.TaskStore 直接满足,构造
 // 成本只有一个 struct,无需在 App 上缓存(也不让 handler import storage)。
 func taskOps(a *app.App) *tasks.Operations {
-	return tasks.New(a.SQLite.AITasks())
+	return tasks.New(a.SQLite.Tasks())
 }
 
 // respondTaskError 是 tasks.Error → HTTP 状态码的唯一映射点
@@ -186,7 +172,7 @@ func TaskGet(c *gin.Context) {
 	c.JSON(http.StatusOK, toTaskDTO(task, subs))
 }
 
-// TaskCreate POST /api/tasks —— 直接建一条(绕过 AI)
+// TaskCreate POST /api/tasks —— 直接建一条任务
 func TaskCreate(c *gin.Context) {
 	a := appFromCtx(c)
 	var req struct {

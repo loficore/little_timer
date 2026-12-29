@@ -10,7 +10,7 @@ import (
 // TestBumpTaskVersionTx_HappyPath 验证 CAS 自增 version;错误版本 → ErrVersionConflict。
 func TestBumpTaskVersionTx_HappyPath(t *testing.T) {
 	m := openTempSqlite(t)
-	c := m.AITasks()
+	c := m.Tasks()
 	taskID, _ := c.CreateTask("t", "manual")
 
 	tx, err := c.db.Begin()
@@ -42,7 +42,7 @@ func TestBumpTaskVersionTx_HappyPath(t *testing.T) {
 // TestDeleteSubtaskTx_OnlyChild 验证只能删子任务(parent_id 非空)。
 func TestDeleteSubtaskTx_OnlyChild(t *testing.T) {
 	m := openTempSqlite(t)
-	c := m.AITasks()
+	c := m.Tasks()
 	parentID, _ := c.CreateTask("p", "manual")
 	subID, _ := c.CreateSubtask(parentID, "child", 15, nil, 0)
 
@@ -69,7 +69,7 @@ func TestDeleteSubtaskTx_OnlyChild(t *testing.T) {
 // TestAppendSubtasksTx_OrderIndex 接在最大值之后。
 func TestAppendSubtasksTx_OrderIndex(t *testing.T) {
 	m := openTempSqlite(t)
-	c := m.AITasks()
+	c := m.Tasks()
 	parentID, _ := c.CreateTask("p", "manual")
 	_, _ = c.CreateSubtask(parentID, "a", 10, nil, 0)
 	_, _ = c.CreateSubtask(parentID, "b", 10, nil, 1)
@@ -97,7 +97,7 @@ func TestAppendSubtasksTx_OrderIndex(t *testing.T) {
 // parentID 供 adopt handler 校验"子任务属于本 task",防止跨 task 误改(铁证 I-3)。
 func TestGetSubtaskStatusTx(t *testing.T) {
 	m := openTempSqlite(t)
-	c := m.AITasks()
+	c := m.Tasks()
 	parentID, _ := c.CreateTask("p", "manual")
 	subID, _ := c.CreateSubtask(parentID, "s", 10, nil, 0)
 

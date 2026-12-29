@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"little-timer/internal/domain"
 )
@@ -20,7 +19,7 @@ func TestCreateAndGetTask_WithSubtasks(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	id, err := c.CreateTask("准备下周汇报 PPT", "manual")
 	if err != nil {
@@ -42,14 +41,11 @@ func TestCreateAndGetTask_WithSubtasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.RawText != "准备下周汇报 PPT" {
-		t.Errorf("raw_text mismatch: %q", task.RawText)
+	if task.Title != "准备下周汇报 PPT" {
+		t.Errorf("title mismatch: %q", task.Title)
 	}
 	if task.Status != domain.TaskStatusInbox {
 		t.Errorf("default status should be inbox, got %q", task.Status)
-	}
-	if task.AIStatus != domain.AIStatusPending {
-		t.Errorf("default ai_status should be pending, got %q", task.AIStatus)
 	}
 	if len(subs) != 1 || subs[0].Title != "收集业务数据" {
 		t.Errorf("subtasks mismatch: %+v", subs)
@@ -69,7 +65,7 @@ func TestUpdateTask_PointerSemantics(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	id, _ := c.CreateTask("原文本", "manual")
 	if err := c.UpdateTask(id, TaskUpdateFields{
@@ -119,153 +115,6 @@ func TestUpdateTask_PointerSemantics(t *testing.T) {
 	}
 }
 
-func TestClaimNextQueuedJob_FIFO(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, _ := c.CreateTask("t", "manual")
-	id1, _ := c.EnqueueJob(taskID, "openai_compat", "m", `{"v":1}`, domain.AIJobModeAppend)
-	got1, err := c.ClaimNextQueuedJob()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got1 == nil {
-		t.Fatal("got1 = nil")
-	}
-	if got1.ID != id1 {
-		t.Errorf("first claim should be id1(%d), got %d", id1, got1.ID)
-	}
-	// claim 后状态应为 running
-	if got1.Status != domain.AIJobStatusRunning {
-		t.Errorf("after claim status = %q, want running", got1.Status)
-	}
-	// 部分 UNIQUE 索引(同 task 至多一个 in-flight):先 MarkJobSuccess 释放约束
-	// 才能继续入队 id2/id3。
-	if err := c.MarkJobSuccess(id1, "", 0, 0); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(1100 * time.Millisecond) // 跨 1 秒,确保 created_at 不同
-	id2, err := c.EnqueueJob(taskID, "openai_compat", "m", `{"v":2}`, domain.AIJobModeAppend)
-	if err != nil {
-		t.Fatalf("enqueue id2: %v", err)
-	}
-	got2, _ := c.ClaimNextQueuedJob()
-	if got2 == nil || got2.ID != id2 {
-		t.Errorf("second claim should be id2(%d), got %v", id2, got2)
-	}
-	if err := c.MarkJobSuccess(id2, "", 0, 0); err != nil {
-		t.Fatal(err)
-	}
-	id3, err := c.EnqueueJob(taskID, "openai_compat", "m", `{"v":3}`, domain.AIJobModeAppend)
-	if err != nil {
-		t.Fatalf("enqueue id3: %v", err)
-	}
-	got3, _ := c.ClaimNextQueuedJob()
-	if got3 == nil || got3.ID != id3 {
-		t.Errorf("third claim should be id3(%d), got %v", id3, got3)
-	}
-}
-
-func TestReclaimStuckRunningJobs(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, _ := c.CreateTask("t", "manual")
-	_, _ = c.EnqueueJob(taskID, "openai_compat", "m", `{}`, domain.AIJobModeAppend)
-	j, _ := c.ClaimNextQueuedJob()
-	if j == nil {
-		t.Fatal("expected a job to claim")
-	}
-
-	// 把它的人工 started_at 倒回 10 分钟前。
-	if _, err := m.DB().Exec(
-		`UPDATE ai_jobs SET started_at = datetime('now','-10 minutes') WHERE id=?`, j.ID,
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	reclaimed, err := c.ReclaimStuckRunningJobs(300)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reclaimed != 1 {
-		t.Errorf("reclaimed = %d, want 1", reclaimed)
-	}
-
-	// 再 Claim 应该拿到同一个 job(状态已被 reset 为 queued)。
-	got, _ := c.ClaimNextQueuedJob()
-	if got == nil || got.ID != j.ID {
-		t.Errorf("expected to reclaim id=%d, got %v", j.ID, got)
-	}
-
-	// B4 fix regression: reclaim 必须累加 attempts(与 RequeueJob 共享上限),
-	// 否则 worker panic/OOM 后会无限 reclaim 绕开 maxJobAttempts。
-	// ai_jobs.attempts DEFAULT 1(详见 migration.go),reclaim 后 +1 = 2。
-	if got.Attempts != 2 {
-		t.Errorf("reclaim 后 attempts = %d, 期望 2", got.Attempts)
-	}
-}
-
-func TestHasInFlightJob(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, _ := c.CreateTask("t", "manual")
-
-	// 初始无 job
-	got, _ := c.HasInFlightJob(taskID)
-	if got {
-		t.Error("空任务不应有 in-flight job")
-	}
-
-	// queued → true
-	if _, err := c.EnqueueJob(taskID, "openai_compat", "m", `{}`, domain.AIJobModeAppend); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = c.HasInFlightJob(taskID)
-	if !got {
-		t.Error("queued job 应当算 in-flight")
-	}
-
-	// 标 success → false
-	var j *domain.AIJobRow
-	j, _ = c.LatestJobForTask(taskID)
-	if j == nil {
-		t.Fatal("expected a job")
-	}
-	if err := c.MarkJobSuccess(j.ID, "", 0, 0); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = c.HasInFlightJob(taskID)
-	if got {
-		t.Error("success job 不应再算 in-flight")
-	}
-}
-
 func TestAppendSubtasks_OnlyAddsNoDelete(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "lt.db")
 	m := NewSqliteManager().Init(dbPath)
@@ -276,7 +125,7 @@ func TestAppendSubtasks_OnlyAddsNoDelete(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, _ := c.CreateTask("t", "manual")
 	old1, _ := c.CreateSubtask(taskID, "旧1", 10, nil, 0)
@@ -325,7 +174,7 @@ func TestReplaceSubtasksKeepDone(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, _ := c.CreateTask("t", "manual")
 	keep, _ := c.CreateSubtask(taskID, "已完成", 10, nil, 0)
@@ -390,7 +239,7 @@ func TestUpdateTask_VersionConflict_ReturnsErrVersionConflict(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, _ := c.CreateTask("t", "manual")
 	// 新建 task 的 version=0 -> 第一次 update 用 version=0 应成功。
@@ -426,7 +275,7 @@ func TestUpdateTask_GetTaskVersion(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, _ := c.CreateTask("t", "manual")
 	v, err := c.GetTaskVersion(taskID)
@@ -459,7 +308,7 @@ func TestUpdateTaskTx_VersionConflict_ReturnsErrVersionConflict(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, _ := c.CreateTask("t", "manual")
 	// 直接把 version 推到 1,然后用 version=0 在事务中更新应被拒。
@@ -508,7 +357,7 @@ func TestDeleteTask_VersionConflict_ReturnsErrVersionConflict(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, _ := c.CreateTask("t", "manual")
 	// 先把 version 推到 1。
@@ -553,7 +402,7 @@ func TestUpdateSubtask_VersionConflict_ReturnsErrVersionConflict(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, _ := c.CreateTask("t", "manual")
 	subID, _ := c.CreateSubtask(taskID, "子任务", 10, nil, 0)
@@ -596,7 +445,7 @@ func TestUpdateSubtask_RejectsNonSubtaskRow(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, _ := c.CreateTask("顶层", "manual")
 	title := "改名"
@@ -611,263 +460,6 @@ func TestUpdateSubtask_RejectsNonSubtaskRow(t *testing.T) {
 	}
 }
 
-func TestEnqueueJob_RejectsSecondInFlightJob(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, _ := c.CreateTask("t", "manual")
-	if _, err := c.EnqueueJob(taskID, "openai_compat", "m", `{}`, domain.AIJobModeAppend); err != nil {
-		t.Fatalf("first enqueue: %v", err)
-	}
-	// 第二条同 task 的 queued → 被部分 UNIQUE 索引拒
-	_, err := c.EnqueueJob(taskID, "openai_compat", "m", `{}`, domain.AIJobModeAppend)
-	if !errors.Is(err, ErrJobInFlight) {
-		t.Fatalf("second enqueue err = %v, want ErrJobInFlight", err)
-	}
-
-	// 第一条变 success 后,同 task 又可以入队
-	job, _ := c.ClaimNextQueuedJob()
-	if err := c.MarkJobSuccess(job.ID, "", 0, 0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.EnqueueJob(taskID, "openai_compat", "m", `{}`, domain.AIJobModeAppend); err != nil {
-		t.Fatalf("enqueue after terminal: %v", err)
-	}
-}
-
-func TestEnqueueReparse_NilRawText(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, _ := c.CreateTask("原文", "manual")
-	jobID, err := c.EnqueueReparse(taskID, nil, 0, "openai_compat", "m", domain.AIJobModeAppend)
-	if err != nil {
-		t.Fatalf("EnqueueReparse: %v", err)
-	}
-	if jobID == 0 {
-		t.Fatal("jobID 应为非零")
-	}
-	task, _, _ := c.GetTask(taskID)
-	if task.RawText != "原文" {
-		t.Errorf("raw_text 应不变, got %q", task.RawText)
-	}
-	if task.AIStatus != domain.AIStatusPending {
-		t.Errorf("ai_status = %q, want pending", task.AIStatus)
-	}
-}
-
-func TestEnqueueReparse_RawTextSuccess(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, _ := c.CreateTask("旧文", "manual")
-	fields := TaskUpdateFields{RawText: stringPtr("新文")}
-	jobID, err := c.EnqueueReparse(taskID, &fields, 0, "openai_compat", "m", domain.AIJobModeReplace)
-	if err != nil {
-		t.Fatalf("EnqueueReparse: %v", err)
-	}
-	task, _, _ := c.GetTask(taskID)
-	if task.RawText != "新文" {
-		t.Errorf("raw_text = %q, want 新文", task.RawText)
-	}
-	if task.AIStatus != domain.AIStatusPending {
-		t.Errorf("ai_status = %q, want pending", task.AIStatus)
-	}
-	job, _ := c.LatestJobForTask(taskID)
-	if job == nil || job.ID != jobID {
-		t.Fatalf("latest job = %v, want id=%d", job, jobID)
-	}
-	if job.RequestPayload != "新文" {
-		t.Errorf("request_payload = %q, want 新文", job.RequestPayload)
-	}
-	if job.Mode != domain.AIJobModeReplace {
-		t.Errorf("mode = %q, want replace", job.Mode)
-	}
-}
-
-func TestEnqueueReparse_VersionConflict(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, _ := c.CreateTask("旧文", "manual")
-	// 把 version 推到 1。
-	title := "改过"
-	if err := c.UpdateTask(taskID, TaskUpdateFields{Title: &title}, 0); err != nil {
-		t.Fatal(err)
-	}
-	// 用过期 version=0 + raw_text → 整段回滚。
-	fields := TaskUpdateFields{RawText: stringPtr("新文")}
-	_, err := c.EnqueueReparse(taskID, &fields, 0, "openai_compat", "m", domain.AIJobModeAppend)
-	if !errors.Is(err, ErrVersionConflict) {
-		t.Fatalf("want ErrVersionConflict, got %v", err)
-	}
-	task, _, _ := c.GetTask(taskID)
-	if task.RawText != "旧文" {
-		t.Errorf("version 冲突后 raw_text 应不变, got %q", task.RawText)
-	}
-	var n int
-	_ = m.DB().QueryRow(`SELECT COUNT(*) FROM ai_jobs WHERE task_id=?`, taskID).Scan(&n)
-	if n != 0 {
-		t.Errorf("version 冲突后不应有 ai_jobs 行, got %d", n)
-	}
-	if task.AIStatus != domain.AIStatusPending {
-		// 新建 task 默认 pending;冲突后不应被改成其他值。
-		t.Errorf("ai_status = %q, want pending(默认)", task.AIStatus)
-	}
-}
-
-func TestEnqueueReparse_InFlightRollback(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, _ := c.CreateTask("旧文", "manual")
-	// 预种一个 queued job 占用 in-flight 槽。
-	if _, err := c.EnqueueJob(taskID, "openai_compat", "m", `pre`, domain.AIJobModeAppend); err != nil {
-		t.Fatal(err)
-	}
-	// 把 ai_status 手动改成 done,以便验证回滚是否真的把它复位失败。
-	if err := c.SetAIStatus(taskID, domain.AIStatusDone, ""); err != nil {
-		t.Fatal(err)
-	}
-
-	fields := TaskUpdateFields{RawText: stringPtr("新文")}
-	_, err := c.EnqueueReparse(taskID, &fields, 0, "openai_compat", "m", domain.AIJobModeAppend)
-	if !errors.Is(err, ErrJobInFlight) {
-		t.Fatalf("want ErrJobInFlight, got %v", err)
-	}
-	task, _, _ := c.GetTask(taskID)
-	if task.RawText != "旧文" {
-		t.Errorf("in-flight 冲突后 raw_text 应回滚, got %q", task.RawText)
-	}
-	if task.AIStatus != domain.AIStatusDone {
-		t.Errorf("in-flight 冲突后 ai_status 应回滚为 done, got %q", task.AIStatus)
-	}
-	var n int
-	_ = m.DB().QueryRow(`SELECT COUNT(*) FROM ai_jobs WHERE task_id=?`, taskID).Scan(&n)
-	if n != 1 {
-		t.Errorf("in-flight 冲突后 ai_jobs 行数应仍为 1, got %d", n)
-	}
-}
-
-// TestPeekNextQueuedJob_EmptyQueue 空队列时返回 (nil, nil),不报错。
-func TestPeekNextQueuedJob_EmptyQueue(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	job, err := c.PeekNextQueuedJob()
-	if err != nil {
-		t.Fatalf("PeekNextQueuedJob: %v", err)
-	}
-	if job != nil {
-		t.Fatalf("empty queue should return nil, got %+v", job)
-	}
-}
-
-// TestPeekNextQueuedJob_ReturnsQueuedRowWithoutMutating 有 queued 行时只读地返回
-// 该行,且不改变其 status(也不消耗队列:连续 peek 结果一致,随后仍可 claim)。
-func TestPeekNextQueuedJob_ReturnsQueuedRowWithoutMutating(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "lt.db")
-	m := NewSqliteManager().Init(dbPath)
-	if err := m.Open(); err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	if err := m.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	c := m.AITasks()
-
-	taskID, err := c.CreateTask("peek 测试", "manual")
-	if err != nil {
-		t.Fatal(err)
-	}
-	jobID, err := c.EnqueueJob(taskID, "openai_compat", "m", `{"v":1}`, domain.AIJobModeAppend)
-	if err != nil {
-		t.Fatalf("EnqueueJob: %v", err)
-	}
-
-	first, err := c.PeekNextQueuedJob()
-	if err != nil {
-		t.Fatalf("PeekNextQueuedJob: %v", err)
-	}
-	if first == nil || first.ID != jobID {
-		t.Fatalf("peek = %+v, want job %d", first, jobID)
-	}
-	if first.Status != domain.AIJobStatusQueued {
-		t.Errorf("peeked status = %q, want queued (peek 不得改 status)", first.Status)
-	}
-
-	second, err := c.PeekNextQueuedJob()
-	if err != nil {
-		t.Fatalf("second PeekNextQueuedJob: %v", err)
-	}
-	if second == nil || second.ID != jobID {
-		t.Fatalf("second peek = %+v, want same job %d", second, jobID)
-	}
-
-	claimed, err := c.ClaimNextQueuedJob()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if claimed == nil || claimed.ID != jobID {
-		t.Fatalf("claim after peek = %+v, want job %d", claimed, jobID)
-	}
-	if claimed.Status != domain.AIJobStatusRunning {
-		t.Errorf("claimed status = %q, want running", claimed.Status)
-	}
-}
-
-// TestListSubtasksBatch 验证批量取子任务:一次查询按 parent_id 分组,
-// 组内顺序与 ListSubtasks 一致(order_index, id),没有子任务的父任务
-// 不出现在 map 里,空入参返回空 map 且不报错。
 func TestListSubtasksBatch(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "lt.db")
 	m := NewSqliteManager().Init(dbPath)
@@ -878,7 +470,7 @@ func TestListSubtasksBatch(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskA, err := c.CreateTask("A", "manual")
 	if err != nil {
@@ -973,7 +565,7 @@ func TestListSubtasksBatch_ChunksLargeInput(t *testing.T) {
 	if err := m.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	c := m.AITasks()
+	c := m.Tasks()
 
 	taskID, err := c.CreateTask("t", "manual")
 	if err != nil {

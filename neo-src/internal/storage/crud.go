@@ -72,9 +72,8 @@ func (c *CrudManager) SetDB(db *sql.DB) { c.db = db }
 // saveSettingsSQL 是 settings 行的 UPSERT 语句。
 //
 // 必须用 `ON CONFLICT(id) DO UPDATE` 而不是 `INSERT OR REPLACE`:REPLACE 的语义是
-// 删旧行再插新行,列清单之外的列(llm_*、daily_sweep_*、updated_at)会退回建表
-// DEFAULT —— 即"改个主题就把 LLM Base URL / 模型重置成默认值"。DO UPDATE 只碰
-// 本函数负责的列,其余列原样保留。
+// 删旧行再插新行,列清单之外的列(updated_at 或未来新增列)会退回建表
+// DEFAULT。DO UPDATE 只碰本函数负责的列,其余列原样保留。
 const saveSettingsSQL = `INSERT INTO settings (id, timezone, language, default_mode, theme_mode, wallpaper, duration_seconds, countdown_loop, countdown_loop_count, countdown_loop_interval, stopwatch_max_seconds, log_level, log_enable_timestamp, log_tick_interval) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   timezone                = excluded.timezone,

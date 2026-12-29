@@ -6,8 +6,7 @@
 // 乐观锁:优先 middleware.GetVersion(c)(来自 `If-Match` header,或
 // ConflictGuard 从 body 解析的 version);仅当它为 0 时回退 body.version。
 //
-// context_tag 兜底命中时,operation 返回 warning;本端点不再输出 LLM 相关
-// 响应头(内置 AI 子系统已移除),仍按兜底值落库。
+// context_tag 非枚举值由 operation 兜底为 general 后落库。
 package handlers
 
 import (
@@ -47,7 +46,7 @@ func TaskScoresUpdate(c *gin.Context) {
 		version = body.Version
 	}
 
-	task, _, err := taskOps(a).PatchScores(id, tasks.ScoresPatch{
+	task, err := taskOps(a).PatchScores(id, tasks.ScoresPatch{
 		PriorityScore:  body.PriorityScore,
 		UrgencyScore:   body.UrgencyScore,
 		EnergyRequired: body.EnergyRequired,

@@ -75,15 +75,15 @@ type sqliteStore struct {
 func (s sqliteStore) DB() *sql.DB { return s.sqlite.DB() }
 
 func (s sqliteStore) ListTasks(status string, parentID *int64, limit, offset int) ([]domain.TaskRow, error) {
-	return s.sqlite.AITasks().ListTasks(status, parentID, limit, offset)
+	return s.sqlite.Tasks().ListTasks(status, parentID, limit, offset)
 }
 
 func (s sqliteStore) GetTaskVersion(id int64) (int64, error) {
-	return s.sqlite.AITasks().GetTaskVersion(id)
+	return s.sqlite.Tasks().GetTaskVersion(id)
 }
 
 func (s sqliteStore) UpdateTaskTx(tx *sql.Tx, id int64, fields storage.TaskUpdateFields, version int64) error {
-	return s.sqlite.AITasks().UpdateTaskTx(tx, id, fields, version)
+	return s.sqlite.Tasks().UpdateTaskTx(tx, id, fields, version)
 }
 
 // NewForSqlite 用真实 SqliteManager 构造 Operations(生产接线入口)。

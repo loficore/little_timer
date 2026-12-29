@@ -64,7 +64,7 @@ func currentVersionForPath(method, path string) string {
 			if err != nil {
 				return "0"
 			}
-			v, err := testRouterApp.SQLite.AITasks().GetTaskVersion(subID)
+			v, err := testRouterApp.SQLite.Tasks().GetTaskVersion(subID)
 			if err != nil {
 				return "0"
 			}
@@ -75,7 +75,7 @@ func currentVersionForPath(method, path string) string {
 		if err != nil {
 			return "0"
 		}
-		v, err := testRouterApp.SQLite.AITasks().GetTaskVersion(id)
+		v, err := testRouterApp.SQLite.Tasks().GetTaskVersion(id)
 		if err != nil {
 			return "0"
 		}

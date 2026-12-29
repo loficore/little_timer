@@ -68,7 +68,7 @@ func createTaskWithScore(t *testing.T, r *gin.Engine, title string, estMin, prio
 	}
 
 	// PATCH /scores —— 带版本号 body(doJSON 也同时注 If-Match;两者一致)。
-	ver, err := testRouterApp.SQLite.AITasks().GetTaskVersion(taskID)
+	ver, err := testRouterApp.SQLite.Tasks().GetTaskVersion(taskID)
 	if err != nil {
 		t.Fatalf("get version: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestScheduleApply_RollsBackOn409(t *testing.T) {
 	}
 
 	// 取 A 的当前 version(正确值);B 用 stale version=0(已升一档,必冲突)。
-	aVer, err := a.SQLite.AITasks().GetTaskVersion(taskA)
+	aVer, err := a.SQLite.Tasks().GetTaskVersion(taskA)
 	if err != nil {
 		t.Fatalf("get A version: %v", err)
 	}

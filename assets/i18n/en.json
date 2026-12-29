@@ -81,7 +81,15 @@
     "time_distribution": "Time distribution",
     "daily_trend": "Daily trend",
     "no_data": "No data",
-    "total": "Total"
+    "total": "Total",
+    "todo_section": "Task statistics",
+    "task_created": "Tasks created",
+    "task_completed": "Tasks completed",
+    "task_overdue_open": "Overdue open",
+    "by_project": "By project",
+    "by_tag": "By tag",
+    "focus_by_task": "Focus time by task",
+    "completed_open": "Done {completed} · Open {open}"
   },
   "nav": {
     "timer": "Focus",
@@ -447,6 +455,30 @@
     "tag_create_placeholder": "New tag name",
     "tag_create": "Create tag",
     "tag_delete": "Delete tag",
-    "color": "Color"
+    "color": "Color",
+    "import_export": "Import / Export",
+    "io_format": "Format",
+    "io_format_markdown": "Markdown",
+    "io_format_json": "JSON",
+    "io_export": "Export",
+    "io_exporting": "Exporting…",
+    "io_export_success": "Exported",
+    "io_export_fail": "Export failed",
+    "io_import_section": "Import",
+    "io_import_hint": "Paste or choose a Markdown / JSON file (adds only, never overwrites existing tasks)",
+    "io_import_placeholder": "Paste Markdown or JSON content",
+    "io_import_file": "Choose file",
+    "io_import_submit": "Import",
+    "io_importing": "Importing…",
+    "io_import_result": "Import finished",
+    "io_result_tasks": "Tasks added",
+    "io_result_subtasks": "Subtasks added",
+    "io_result_projects": "Projects added",
+    "io_result_tags": "Tags added",
+    "io_errors": "Import errors",
+    "io_error_line": "Line {line}",
+    "io_error_index": "Item {index}",
+    "io_import_fail": "Import failed",
+    "io_import_empty": "Enter content to import"
   }
 }

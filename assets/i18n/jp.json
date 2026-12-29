@@ -56,7 +56,15 @@
     "time_distribution": "時間分布",
     "daily_trend": "日別傾向",
     "no_data": "データなし",
-    "total": "合計"
+    "total": "合計",
+    "todo_section": "タスク統計",
+    "task_created": "作成したタスク",
+    "task_completed": "完了したタスク",
+    "task_overdue_open": "期限切れ未完了",
+    "by_project": "プロジェクト別",
+    "by_tag": "タグ別",
+    "focus_by_task": "タスク別集中時間",
+    "completed_open": "完了 {completed} · 未完了 {open}"
   },
   "habit": {
     "management": "習慣管理",
@@ -447,6 +455,30 @@
     "tag_create_placeholder": "新しいタグ名",
     "tag_create": "タグを作成",
     "tag_delete": "タグを削除",
-    "color": "色"
+    "color": "色",
+    "import_export": "インポート / エクスポート",
+    "io_format": "形式",
+    "io_format_markdown": "Markdown",
+    "io_format_json": "JSON",
+    "io_export": "エクスポート",
+    "io_exporting": "エクスポート中…",
+    "io_export_success": "エクスポートしました",
+    "io_export_fail": "エクスポートに失敗しました",
+    "io_import_section": "インポート",
+    "io_import_hint": "Markdown / JSON を貼り付けるかファイルを選択（追加のみ、既存タスクは上書きしません）",
+    "io_import_placeholder": "Markdown または JSON の内容を貼り付け",
+    "io_import_file": "ファイルを選択",
+    "io_import_submit": "インポート開始",
+    "io_importing": "インポート中…",
+    "io_import_result": "インポート完了",
+    "io_result_tasks": "追加したタスク",
+    "io_result_subtasks": "追加したサブタスク",
+    "io_result_projects": "追加したプロジェクト",
+    "io_result_tags": "追加したタグ",
+    "io_errors": "インポートエラー",
+    "io_error_line": "{line} 行目",
+    "io_error_index": "{index} 番目",
+    "io_import_fail": "インポートに失敗しました",
+    "io_import_empty": "インポートする内容を入力してください"
   }
 }

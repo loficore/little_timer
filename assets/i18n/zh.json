@@ -178,7 +178,15 @@
     "time_distribution": "时间分布",
     "daily_trend": "每日趋势",
     "no_data": "暂无数据",
-    "total": "总计"
+    "total": "总计",
+    "todo_section": "待办统计",
+    "task_created": "新建任务",
+    "task_completed": "完成任务",
+    "task_overdue_open": "逾期未完成",
+    "by_project": "按项目",
+    "by_tag": "按标签",
+    "focus_by_task": "按任务专注时长",
+    "completed_open": "完成 {completed} · 未完成 {open}"
   },
   "notification": {
     "habit_completed": "习惯完成",
@@ -447,6 +455,30 @@
     "tag_create_placeholder": "新标签名称",
     "tag_create": "创建标签",
     "tag_delete": "删除标签",
-    "color": "颜色"
+    "color": "颜色",
+    "import_export": "导入/导出",
+    "io_format": "格式",
+    "io_format_markdown": "Markdown",
+    "io_format_json": "JSON",
+    "io_export": "导出",
+    "io_exporting": "导出中…",
+    "io_export_success": "已导出",
+    "io_export_fail": "导出失败",
+    "io_import_section": "导入",
+    "io_import_hint": "粘贴或选择 Markdown / JSON 文件（只新增，不覆盖已有任务）",
+    "io_import_placeholder": "粘贴 Markdown 或 JSON 内容",
+    "io_import_file": "选择文件",
+    "io_import_submit": "开始导入",
+    "io_importing": "导入中…",
+    "io_import_result": "导入完成",
+    "io_result_tasks": "新增任务",
+    "io_result_subtasks": "新增子任务",
+    "io_result_projects": "新增项目",
+    "io_result_tags": "新增标签",
+    "io_errors": "导入错误",
+    "io_error_line": "第 {line} 行",
+    "io_error_index": "第 {index} 项",
+    "io_import_fail": "导入失败",
+    "io_import_empty": "请输入要导入的内容"
   }
 }

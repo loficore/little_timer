@@ -273,6 +273,15 @@ describe("TasksPage", () => {
     });
   });
 
+  it("点击导入/导出入口打开弹窗", async () => {
+    render(<TasksPage />);
+
+    await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("tasks-open-import-export"));
+
+    expect(screen.getByTestId("import-export-dialog")).toBeTruthy();
+  });
+
   it("日历点击空白日期后新建的任务带上 due_date", async () => {
     render(<TasksPage />);
 

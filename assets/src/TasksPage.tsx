@@ -14,6 +14,7 @@ import { TaskBoardView, type BoardStatus } from "./components/Tasks/TaskBoardVie
 import { TaskCalendarView } from "./components/Tasks/TaskCalendarView";
 import { TaskEditModal } from "./components/Tasks/TaskEditModal";
 import { ProjectTagManager } from "./components/Tasks/ProjectTagManager";
+import { ImportExportDialog } from "./components/Tasks/ImportExportDialog";
 import { Modal } from "./components/common/Modal";
 import { showToast } from "./components/common/Toast";
 import { getAPIClient } from "./utils/apiClientSingleton";
@@ -67,6 +68,7 @@ export function TasksPage() {
 
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
+  const [importExportOpen, setImportExportOpen] = useState(false);
   const [view, setView] = useState<TasksView>(readStoredView);
   const [newTitle, setNewTitle] = useState("");
   const [quickAddDue, setQuickAddDue] = useState<string | null>(null);
@@ -177,14 +179,24 @@ export function TasksPage() {
                 + {t("tasks.create")}
               </button>
             </form>
-            <button
-              type="button"
-              className="btn btn-ghost shrink-0"
-              data-testid="open-project-tag-manager"
-              onClick={() => setManagerOpen(true)}
-            >
-              {t("tasks.manage")}
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                data-testid="tasks-open-import-export"
+                onClick={() => setImportExportOpen(true)}
+              >
+                {t("tasks.import_export")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                data-testid="open-project-tag-manager"
+                onClick={() => setManagerOpen(true)}
+              >
+                {t("tasks.manage")}
+              </button>
+            </div>
           </div>
 
           {quickAddDue && (
@@ -270,6 +282,12 @@ export function TasksPage() {
           onSaved={() => void refresh()}
         />
       )}
+
+      <ImportExportDialog
+        open={importExportOpen}
+        onClose={() => setImportExportOpen(false)}
+        onImported={() => refresh()}
+      />
 
       {managerOpen && (
         <Modal

@@ -50,7 +50,14 @@ var (
 	ErrTagNameTaken = &Error{Code: "tag_name_taken", Message: "tag name taken"}
 	// ErrBlockedByCycle 表示 blocked_by 非法（含自身/成环）。
 	ErrBlockedByCycle = &Error{Code: "blocked_by_cycle", Message: "blocked_by cannot contain cycle or self"}
+	// ErrRecurrenceOnSubtask 表示子任务不允许设置重复规则。
+	ErrRecurrenceOnSubtask = &Error{Code: "recurrence_on_subtask", Message: "recurrence not allowed on subtask"}
+	// ErrInvalidRecurrence 表示重复规则解析失败。
+	ErrInvalidRecurrence = &Error{Code: "invalid_recurrence", Message: "invalid recurrence rule"}
 )
+
+// RecurrenceNext 是完成重复任务时生成下一实例的字段集合（storage 层定义）。
+type RecurrenceNext = storage.RecurrenceNext
 
 // Store 是本包依赖的持久化能力集合。storage.TaskStore 直接满足它。
 type Store interface {
@@ -61,6 +68,9 @@ type Store interface {
 	ListSubtasks(taskID int64) ([]domain.SubtaskRow, error)
 	ListSubtasksBatch(parentIDs []int64) (map[int64][]domain.SubtaskRow, error)
 	UpdateTask(id int64, fields storage.TaskUpdateFields, version int64) error
+	CompleteRecurringTask(id int64, fields storage.TaskUpdateFields, version int64, next *storage.RecurrenceNext) (nextID *int64, err error)
+	CountSeries(seriesID int64) (int, error)
+	SetSeriesID(id, seriesID int64) error
 	DeleteTask(id int64, version int64) error
 	CreateSubtask(taskID int64, title string, estMin int, dueDate *string, orderIndex int) (int64, error)
 	UpdateSubtask(id int64, fields storage.SubtaskUpdateFields, version int64) error
@@ -119,7 +129,7 @@ type UpdatePatch struct {
 }
 
 // UpdateResult 是 Update 的返回：更新后的任务行，以及（重复任务完成时）
-// 生成的下一实例 id（本任务暂不填充，恒为 nil）。
+// 生成的下一实例 id（未生成时为 nil）。
 type UpdateResult struct {
 	Task       domain.TaskRow
 	NextTaskID *int64

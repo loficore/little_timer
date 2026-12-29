@@ -7,17 +7,20 @@ import (
 	"time"
 
 	"little-timer/internal/domain"
+	"little-timer/internal/recurrence"
 	"little-timer/internal/storage"
 )
 
 // Operations 是任务树的用例层。
 type Operations struct {
 	store Store
+	// loc 是重复任务日期推进所用时区；默认 Asia/Shanghai（UTC+8 回退）。
+	loc *time.Location
 }
 
 // New 构造 Operations。
 func New(store Store) *Operations {
-	return &Operations{store: store}
+	return &Operations{store: store, loc: defaultRecurrenceLocation()}
 }
 
 // List 返回指定筛选条件下的任务,逐条带上子任务。
@@ -162,6 +165,20 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 	if err := validateTagNames(in.Tags); err != nil {
 		return 0, err
 	}
+	// 重复规则只允许顶层任务，且必须先经 recurrence.Parse 校验。
+	if strings.TrimSpace(in.RecurrenceRule) != "" {
+		if in.ParentID != nil {
+			return 0, ErrRecurrenceOnSubtask
+		}
+		parsedRule, rerr := recurrence.Parse(in.RecurrenceRule)
+		if rerr != nil {
+			if !errors.Is(rerr, recurrence.ErrEmpty) {
+				return 0, ErrInvalidRecurrence
+			}
+		} else if in.RecurrenceCount == 0 && parsedRule.Count > 0 {
+			in.RecurrenceCount = parsedRule.Count
+		}
+	}
 	for _, r := range []scoreRange{priorityScoreRange, urgencyScoreRange, energyRequiredRange} {
 		var v *int
 		switch r.field {
@@ -233,6 +250,12 @@ func (o *Operations) Create(in CreateInput) (int64, error) {
 			return 0, err
 		}
 	}
+	// 顶层重复任务：首实例的 series_id = 自身 id。
+	if strings.TrimSpace(in.RecurrenceRule) != "" && in.ParentID == nil {
+		if err := o.store.SetSeriesID(taskID, taskID); err != nil {
+			return 0, err
+		}
+	}
 	return taskID, nil
 }
 
@@ -261,6 +284,18 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateR
 	if patch.Tags != nil {
 		if err := validateTagNames(*patch.Tags); err != nil {
 			return UpdateResult{}, err
+		}
+	}
+	// 空串规则与 ClearRecurrenceRule 同义（同时清 count/until）。
+	if patch.RecurrenceRule != nil && strings.TrimSpace(*patch.RecurrenceRule) == "" {
+		patch.RecurrenceRule = nil
+		patch.ClearRecurrenceRule = true
+	}
+	if patch.RecurrenceRule != nil {
+		if _, rerr := recurrence.Parse(*patch.RecurrenceRule); rerr != nil {
+			if !errors.Is(rerr, recurrence.ErrEmpty) {
+				return UpdateResult{}, ErrInvalidRecurrence
+			}
 		}
 	}
 	for _, r := range []scoreRange{priorityScoreRange, urgencyScoreRange, energyRequiredRange} {
@@ -335,9 +370,11 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateR
 		// 仅改标签时也要经过版本乐观锁并 bump version。
 		fields.Touch = true
 	}
+	var oldTask *domain.TaskRow
 	if patch.Status != nil {
 		// 读取旧状态判定 completed_at 迁移；读不到时交给 UpdateTask 报乐观锁冲突。
 		if old, _, err := o.store.GetTask(id); err == nil && old != nil {
+			oldTask = old
 			if *patch.Status == domain.TaskStatusDone && old.Status != domain.TaskStatusDone {
 				now := time.Now().UTC()
 				fields.CompletedAt = &now
@@ -345,6 +382,37 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateR
 				fields.ClearCompletedAt = true
 			}
 		}
+	}
+	// 重复任务完成路径：同一事务内把原实例置 done 并克隆下一实例。
+	// Task 11 的 blocker 检查应插在此分支之前（同时覆盖普通完成与重复完成）。
+	if patch.Status != nil && *patch.Status == domain.TaskStatusDone &&
+		oldTask != nil && oldTask.Status != domain.TaskStatusDone &&
+		oldTask.ParentID == nil && effectiveRecurrenceRule(oldTask, patch) != "" {
+		next, nerr := o.buildNextRecurrence(oldTask, patch)
+		if nerr != nil {
+			return UpdateResult{}, nerr
+		}
+		nextID, cerr := o.store.CompleteRecurringTask(id, fields, version, next)
+		if cerr != nil {
+			return UpdateResult{}, mapStoreError(cerr)
+		}
+		if tagsChanged {
+			var names []string
+			if patch.Tags != nil {
+				names = *patch.Tags
+			}
+			if err := o.store.SetTaskTags(id, names); err != nil {
+				return UpdateResult{}, err
+			}
+		}
+		task, _, gerr := o.store.GetTask(id)
+		if gerr != nil {
+			return UpdateResult{}, gerr
+		}
+		if task == nil {
+			return UpdateResult{}, ErrNotFound
+		}
+		return UpdateResult{Task: *task, NextTaskID: nextID}, nil
 	}
 	if err := o.store.UpdateTask(id, fields, version); err != nil {
 		return UpdateResult{}, mapStoreError(err)

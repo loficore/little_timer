@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -150,7 +151,12 @@ func taskDTOFromRow(t *domain.TaskRow) TaskDTO {
 // taskOps 返回任务用例层。Store 由 storage.TaskStore 直接满足,构造
 // 成本只有一个 struct,无需在 App 上缓存(也不让 handler import storage)。
 func taskOps(a *app.App) *tasks.Operations {
-	return tasks.New(a.SQLite.Tasks())
+	ops := tasks.New(a.SQLite.Tasks())
+	if a.Settings != nil {
+		offset := int(a.Settings.Config().Basic.Timezone)
+		ops.SetLocation(time.FixedZone("", offset*3600))
+	}
+	return ops
 }
 
 // respondTaskError 是 tasks.Error → HTTP 状态码的唯一映射点
@@ -184,6 +190,12 @@ func respondTaskError(c *gin.Context, err error, fallback string) {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": de.Message})
 			return
 		case tasks.ErrBlockedByCycle.Code:
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": de.Message, "code": de.Code})
+			return
+		case tasks.ErrRecurrenceOnSubtask.Code:
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": de.Message, "code": de.Code})
+			return
+		case tasks.ErrInvalidRecurrence.Code:
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": de.Message, "code": de.Code})
 			return
 		case tasks.ErrTagNameRequired.Code:

@@ -96,6 +96,31 @@ type TaskListFilter struct {
 	Offset          int
 }
 
+// RecurrenceNext 是完成重复任务时克隆下一实例所需的字段集合。
+//
+// TagNames 语义：非 nil 时按名称 ensure 并建立 task_tags 关联；nil 时沿用
+// 原任务的标签关联（直接复制 task_tags）。Source / 状态 / version 等由
+// CompleteRecurringTask 内部固定处理。
+type RecurrenceNext struct {
+	Title            string
+	Notes            string
+	ProjectID        *int64
+	TagNames         []string
+	EstimatedMinutes int64
+	PriorityScore    int
+	UrgencyScore     int
+	EnergyRequired   int
+	ContextTag       string
+	BlockedBy        []int64
+	RecurrenceRule   string
+	RecurrenceCount  int
+	RecurrenceUntil  *string
+	SeriesID         int64
+	DueDate          *string
+	ScheduledStart   *int64
+	ScheduledEnd     *int64
+}
+
 // SubtaskUpdateFields 是子任务的更新字段集合。
 type SubtaskUpdateFields struct {
 	Title            *string
@@ -392,6 +417,137 @@ func (c *TaskStore) UpdateTask(id int64, fields TaskUpdateFields, version int64)
 // 中心函数,无 SQL 分叉。供 scheduler 事务里调用。
 func (c *TaskStore) UpdateTaskTx(tx *sql.Tx, id int64, fields TaskUpdateFields, version int64) error {
 	return c.updateWithVersion(tx, id, fields, version)
+}
+
+// CompleteRecurringTask 在单个事务内完成重复任务：
+//
+//  1. 按乐观锁更新原任务（UPDATE ... WHERE id=? AND version=?，0 行 → ErrVersionConflict，
+//     事务回滚，不插入下一实例）；
+//  2. next 非 nil 时插入下一实例（status='active'、version=0、completed_at=NULL、
+//     source 继承原任务、parent_id=NULL、recurrence_series_id=next.SeriesID），
+//     并复制/关联标签。
+//
+// 返回下一实例 id（next 为 nil 时为 nil）。
+func (c *TaskStore) CompleteRecurringTask(id int64, fields TaskUpdateFields, version int64, next *RecurrenceNext) (nextID *int64, err error) {
+	tx, err := c.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err = c.updateWithVersion(tx, id, fields, version); err != nil {
+		return nil, err
+	}
+	if next == nil {
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+
+	var source string
+	if err = tx.QueryRow(`SELECT source FROM tasks WHERE id = ?;`, id).Scan(&source); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTaskQueryFailed, err)
+	}
+
+	blocked := next.BlockedBy
+	if blocked == nil {
+		blocked = []int64{}
+	}
+	blockedJSON, merr := json.Marshal(blocked)
+	if merr != nil {
+		blockedJSON = []byte("[]")
+	}
+
+	const insertNextSQL = `INSERT INTO tasks (
+		parent_id, title, notes, status, due_date, scheduled_start, scheduled_end,
+		source, estimated_minutes, priority_score, urgency_score, energy_required,
+		context_tag, blocked_by, project_id, recurrence_rule, recurrence_count,
+		recurrence_until, recurrence_series_id, version, completed_at
+	) VALUES (
+		NULL, ?, ?, 'active', ?, ?, ?,
+		?, ?, ?, ?, ?,
+		?, ?, ?, ?, ?,
+		?, ?, 0, NULL
+	);`
+	res, err := tx.Exec(insertNextSQL,
+		next.Title, next.Notes,
+		nullableString(next.DueDate), nullableInt64(next.ScheduledStart), nullableInt64(next.ScheduledEnd),
+		source, next.EstimatedMinutes, next.PriorityScore, next.UrgencyScore, next.EnergyRequired,
+		next.ContextTag, string(blockedJSON), nullableInt64(next.ProjectID),
+		next.RecurrenceRule, next.RecurrenceCount, nullableString(next.RecurrenceUntil), next.SeriesID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTaskInsertFailed, err)
+	}
+	newID, lerr := res.LastInsertId()
+	if lerr != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTaskInsertFailed, lerr)
+	}
+
+	if next.TagNames != nil {
+		tagIDs, terr := ensureTagNamesTx(tx, next.TagNames)
+		if terr != nil {
+			return nil, terr
+		}
+		for _, tagID := range tagIDs {
+			if _, ierr := tx.Exec(
+				`INSERT OR IGNORE INTO task_tags (task_id, tag_id) VALUES (?, ?);`,
+				newID, tagID,
+			); ierr != nil {
+				return nil, fmt.Errorf("%w: %v", ErrTagInsertFailed, ierr)
+			}
+		}
+	} else {
+		if _, cerr := tx.Exec(
+			`INSERT OR IGNORE INTO task_tags (task_id, tag_id)
+			 SELECT ?, tag_id FROM task_tags WHERE task_id = ?;`,
+			newID, id,
+		); cerr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrTagInsertFailed, cerr)
+		}
+	}
+
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &newID, nil
+}
+
+// CountSeries 返回同一重复系列（recurrence_series_id = seriesID）的任务行数。
+func (c *TaskStore) CountSeries(seriesID int64) (int, error) {
+	var n int
+	if err := c.db.QueryRow(
+		`SELECT COUNT(*) FROM tasks WHERE recurrence_series_id = ?;`, seriesID,
+	).Scan(&n); err != nil {
+		return 0, fmt.Errorf("%w: %v", ErrTaskQueryFailed, err)
+	}
+	return n, nil
+}
+
+// SetSeriesID 仅更新 recurrence_series_id，不 bump version（用于创建时回填）。
+func (c *TaskStore) SetSeriesID(id, seriesID int64) error {
+	if _, err := c.db.Exec(
+		`UPDATE tasks SET recurrence_series_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;`,
+		seriesID, id,
+	); err != nil {
+		return fmt.Errorf("%w: %v", ErrTaskUpdateFailed, err)
+	}
+	return nil
+}
+
+func nullableString(p *string) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func nullableInt64(p *int64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 // buildTaskUpdateSets 把 TaskUpdateFields 翻译成 SET clause 片段与对应参数。

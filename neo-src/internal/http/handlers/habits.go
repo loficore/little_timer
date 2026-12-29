@@ -287,14 +287,12 @@ func SessionCreate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Invalid JSON"})
 		return
 	}
-	// sessions 表（每日习惯统计）没有 task_id 列；这里接受 task_id 并校验
-	// 其存在性以保持与计时启动一致的 400 语义，但只有 timer_sessions 会
-	// 真正持久化任务关联。
+	// sessions 表（每日习惯统计）没有 task_id 列，无法保存任务关联；
+	// 关联任务的入口是计时会话（timer_sessions.task_id）。这里显式拒绝
+	// 带 task_id 的请求，避免返回成功却静默丢字段。
 	if req.TaskID != nil {
-		if _, _, err := a.SQLite.Tasks().GetTask(*req.TaskID); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Task not found"})
-			return
-		}
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Habit sessions cannot be linked to a task"})
+		return
 	}
 
 	id, err := a.Habits.CreateSession(habits.CreateSessionInput{

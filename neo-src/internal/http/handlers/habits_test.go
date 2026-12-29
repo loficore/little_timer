@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"little-timer/internal/domain"
 	"little-timer/internal/http/app"
 )
 
@@ -971,19 +972,72 @@ func TestHandleTimerSessionCreate_InvalidTaskID(t *testing.T) {
 	}
 }
 
-func TestHandleSessionCreate_InvalidTaskID(t *testing.T) {
+func TestHandleSessionCreate_RejectsTaskID(t *testing.T) {
 	a := newTestApp(t)
+	setID := newHabitSetID(t, a, "RejectTask")
+	habitID := newHabitID(t, a, setID, "RejectTaskHabit")
+	taskID, err := a.SQLite.Tasks().CreateTask("Valid task", "manual")
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/sessions",
-		strings.NewReader(`{"habit_id":1,"duration_seconds":300,"count":1,"task_id":999999}`))
+		strings.NewReader(`{"habit_id":`+itoa(habitID)+`,"duration_seconds":300,"count":1,"task_id":`+itoa(taskID)+`}`))
 	c.Set("app", a)
 
 	SessionCreate(c)
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("code = %d, want 400, body = %s", w.Code, w.Body.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response not JSON: %v", err)
+	}
+	if got["success"] != false {
+		t.Errorf("success = %v, want false", got["success"])
+	}
+
+	todayStr := domain.TodayString(a.Settings.Config().Basic.Timezone)
+	rows, err := a.SQLite.Timers().ListSessionsByDate(todayStr, 100, 0)
+	if err != nil {
+		t.Fatalf("ListSessionsByDate: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Errorf("sessions rows = %d, want 0 (rejected request must not persist)", len(rows))
+	}
+}
+
+func TestHandleSessionCreate_WithoutTaskID_Persists(t *testing.T) {
+	a := newTestApp(t)
+	setID := newHabitSetID(t, a, "NoTask")
+	habitID := newHabitID(t, a, setID, "NoTaskHabit")
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/sessions",
+		strings.NewReader(`{"habit_id":`+itoa(habitID)+`,"duration_seconds":420,"count":1}`))
+	c.Set("app", a)
+
+	SessionCreate(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200, body = %s", w.Code, w.Body.String())
+	}
+	todayStr := domain.TodayString(a.Settings.Config().Basic.Timezone)
+	rows, err := a.SQLite.Timers().ListSessionsByDate(todayStr, 100, 0)
+	if err != nil {
+		t.Fatalf("ListSessionsByDate: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("sessions rows = %d, want 1", len(rows))
+	}
+	if rows[0].DurationSeconds != 420 {
+		t.Errorf("duration_seconds = %d, want 420", rows[0].DurationSeconds)
 	}
 }
 

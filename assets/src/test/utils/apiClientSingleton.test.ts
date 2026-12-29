@@ -50,18 +50,16 @@ describe("capabilities", () => {
     expect(typeof capabilities.timer).toBe("boolean");
   });
 
-  it("web 构建(window.wails 不存在)tasks / schedule / dailySweep 为 true", () => {
+  it("web 构建(window.wails 不存在)tasks / schedule 为 true", () => {
     expect(capabilities.tasks).toBe(true);
     expect(capabilities.schedule).toBe(true);
-    expect(capabilities.dailySweep).toBe(true);
   });
 
-  it("window.wails 存在时 tasks / schedule / dailySweep 为 false", async () => {
+  it("window.wails 存在时 tasks / schedule 为 false", async () => {
     vi.stubGlobal("window", { ...globalThis.window, wails: {} });
     const mod = await import("../../utils/apiClientSingleton");
     expect(mod.capabilities.tasks).toBe(false);
     expect(mod.capabilities.schedule).toBe(false);
-    expect(mod.capabilities.dailySweep).toBe(false);
   });
 
   it("Android 首调返回可排队的代理，方法不是 undefined", async () => {
@@ -74,17 +72,3 @@ describe("capabilities", () => {
   });
 });
 
-describe("supportsDailySweep", () => {
-  beforeEach(() => { vi.resetModules(); vi.unstubAllGlobals(); });
-
-  it("web 构建(window.wails 不存在)为 true", async () => {
-    const { supportsDailySweep } = await import("../../utils/apiClientSingleton");
-    expect(supportsDailySweep).toBe(true);
-  });
-
-  it("window.wails 存在时为 false", async () => {
-    vi.stubGlobal("window", { ...globalThis.window, wails: {} });
-    const { supportsDailySweep } = await import("../../utils/apiClientSingleton");
-    expect(supportsDailySweep).toBe(false);
-  });
-});

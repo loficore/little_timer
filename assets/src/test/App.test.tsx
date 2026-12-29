@@ -15,10 +15,8 @@ const mocks = vi.hoisted(() => ({
     settings: true,
     tasks: true,
     schedule: true,
-    llmSettings: true,
     credentials: true,
     wallpaper: true,
-    dailySweep: true,
   } as PlatformCapabilities,
 }));
 
@@ -32,7 +30,6 @@ vi.mock("../utils/apiClientSingleton", () => ({
   get capabilities() {
     return mocks.capabilities;
   },
-  supportsDailySweep: true,
   getAPIClient: vi.fn(() => ({
     getSettings: vi.fn().mockImplementation(() =>
       Promise.resolve({
@@ -102,10 +99,6 @@ vi.mock("../Stats", () => ({
   ),
 }));
 
-vi.mock("../AIGtdPage", () => ({
-  AIGtdPage: () => <div data-testid="aigtd-page">AIGTD</div>,
-}));
-
 vi.mock("../PlanPage", () => ({
   PlanPage: () => <div data-testid="plan-page">Plan</div>,
 }));
@@ -164,10 +157,8 @@ describe("App", () => {
       settings: true,
       tasks: true,
       schedule: true,
-      llmSettings: true,
       credentials: true,
       wallpaper: true,
-      dailySweep: true,
     };
   });
 
@@ -292,26 +283,23 @@ describe("App", () => {
   });
 
   describe("平台能力", () => {
-    it("默认停在计时页，不渲染 AIGTD / Plan", () => {
+    it("默认停在计时页，不渲染 Plan", () => {
       render(<App />);
 
       expect(screen.getByTestId("current-page").textContent).toBe("timer");
-      expect(screen.queryByTestId("aigtd-page")).toBeNull();
       expect(screen.queryByTestId("plan-page")).toBeNull();
     });
 
-    it("支持任务与调度时底栏保留 AIGTD / Plan 入口", () => {
+    it("支持调度时底栏保留 Plan 入口", () => {
       render(<App />);
 
-      expect(screen.getByTestId("nav-aigtd")).toBeTruthy();
       expect(screen.getByTestId("nav-plan")).toBeTruthy();
     });
 
-    it("不支持任务与调度时底栏隐藏 AIGTD / Plan 入口", () => {
-      mocks.capabilities = { ...mocks.capabilities, tasks: false, schedule: false };
+    it("不支持调度时底栏隐藏 Plan 入口", () => {
+      mocks.capabilities = { ...mocks.capabilities, schedule: false };
       render(<App />);
 
-      expect(screen.queryByTestId("nav-aigtd")).toBeNull();
       expect(screen.queryByTestId("nav-plan")).toBeNull();
       // 其余入口照常。
       expect(screen.getByTestId("nav-timer")).toBeTruthy();
@@ -323,18 +311,18 @@ describe("App", () => {
     it("当前页能力被收回时回退到计时页", async () => {
       render(<App />);
 
-      fireEvent.click(screen.getByTestId("nav-aigtd"));
+      fireEvent.click(screen.getByTestId("nav-plan"));
       await waitFor(() => {
-        expect(screen.getByTestId("current-page").textContent).toBe("aigtd");
+        expect(screen.getByTestId("current-page").textContent).toBe("plan");
       });
 
-      // 能力在会话中被收回（例如热更新到受限构建）：不应继续渲染 AIGTD。
-      mocks.capabilities = { ...mocks.capabilities, tasks: false };
+      // 能力在会话中被收回（例如热更新到受限构建）：不应继续渲染 Plan。
+      mocks.capabilities = { ...mocks.capabilities, schedule: false };
       cleanup();
       render(<App />);
 
       expect(screen.getByTestId("current-page").textContent).toBe("timer");
-      expect(screen.queryByTestId("aigtd-page")).toBeNull();
+      expect(screen.queryByTestId("plan-page")).toBeNull();
     });
   });
 

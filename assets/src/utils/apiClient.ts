@@ -26,14 +26,9 @@ import type {
 import type {
     TaskDTO,
     SubtaskDTO,
-    LLMSettingsDTO,
     SchedulerPlan,
     ScheduleApplyPlacement,
-    DailySweepToday,
-    DailySweepSettings,
-    ReviewProposal,
-    TestConnectionResult,
-} from "../types/aigtd";
+} from "../types/tasks";
 import type { PlatformApi, TaskScoresPatch } from "./platformApi";
 
 /**
@@ -487,7 +482,7 @@ export class APIClient implements PlatformApi {
 
     /**
      * 重置凭据：删除系统密钥环中的主密钥并清空全部凭据。
-     * 破坏性操作，用户需重新填写 LLM Key 与备份凭据。
+     * 破坏性操作，用户需重新填写 API Key 与备份凭据。
      */
     async resetCredentials(): Promise<void> {
         await this.request(`${this.baseUrl}/api/credentials/reset`, { method: "POST" });
@@ -578,53 +573,7 @@ export class APIClient implements PlatformApi {
         });
     }
 
-    // ===== AI GTD =====
-
-    /** 提交一条随手记 → 异步拆解。返回 task_id。
-     *
-     *  v11:ConflictGuard 要求所有 mutation 带 version。capture 是创建场景,
-     *  任务尚未存在,带 `If-Match: "0"` + body version=0 满足中间件即可。
-     */
-    async captureAIGtd(rawText: string, source?: string): Promise<{ task_id: number }> {
-        return this.fetchJson<{ task_id: number }>(`${this.baseUrl}/api/aigtd/capture`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "If-Match": '"0"',
-            },
-            body: JSON.stringify({ version: 0, raw_text: rawText, source: source ?? "manual" }),
-        });
-    }
-
-    /** 重新解析一个 task(可选覆盖原文)。
-     *
-     *  v11:ConflictGuard 要求 version;reparse 若带 newRawText 走 storage.UpdateTask
-     *  乐观锁校验,不带则 handler 忽略 version,但中间件仍要求。统一 required。
-     */
-    async reparseAIGtd(taskId: number, version: number, newRawText?: string): Promise<{ job_id: number }> {
-        return this.fetchJson<{ job_id: number }>(`${this.baseUrl}/api/aigtd/reparse/${taskId}`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "If-Match": `"${version}"`,
-            },
-            body: JSON.stringify({
-                version,
-                ...(newRawText ? { raw_text: newRawText } : {}),
-            }),
-        });
-    }
-
-    /** 查询任务当前 AI 处理状态。 */
-    async getAIGtdJob(taskId: number): Promise<{
-        task_id: number;
-        ai_status: string;
-        ai_error?: string;
-        latest_job_id?: number;
-        attempts?: number;
-    }> {
-        return this.fetchJson(`${this.baseUrl}/api/aigtd/jobs?task_id=${taskId}`);
-    }
+    // ===== 待办 =====
 
     /** 列出顶层任务(可按状态过滤)。 */
     async listTasks(status?: string): Promise<TaskDTO[]> {
@@ -637,7 +586,7 @@ export class APIClient implements PlatformApi {
         return this.fetchJson<TaskDTO>(`${this.baseUrl}/api/tasks/${id}`);
     }
 
-    /** 直接创建任务(不经过 AI)。
+    /** 直接创建任务。
      *
      *  v11:ConflictGuard 要求 mutation 带 version。create 任务尚未存在,
      *  带 `If-Match: "0"` + body version=0 满足中间件。
@@ -746,7 +695,7 @@ export class APIClient implements PlatformApi {
      *  优先 If-Match header(ETag 风格,handler 优先级 > body)。
      *  body 仍然带 version,作为 fallback 满足中间件的 body-peek 探测。
      *  409 由后端返回 `{"code":"version_conflict"}`,此处统一抛 VersionConflictError
-     *  供上层 (useAITasks.patchScores / ScoreEditPanel) 做有界重试或冲突横幅。
+     *  供上层 (ScoreEditPanel) 做有界重试或冲突横幅。
      */
     async patchTaskScores(id: number, body: TaskScoresPatch): Promise<TaskDTO> {
         const { version, ...fields } = body;
@@ -766,108 +715,6 @@ export class APIClient implements PlatformApi {
             throw new Error(`HTTP ${res.status}: ${await res.text()}`);
         }
         return res.json() as Promise<TaskDTO>;
-    }
-
-    /** 读 LLM 设置。 */
-    async getLLMSettings(): Promise<LLMSettingsDTO> {
-        return this.fetchJson<LLMSettingsDTO>(`${this.baseUrl}/api/settings/llm`);
-    }
-
-    /** 写 LLM 设置(任意字段可选)。 */
-    async updateLLMSettings(patch: {
-        provider?: "openai_compat" | "anthropic";
-        base_url?: string;
-        model?: string;
-        max_tokens?: number;
-        timeout_seconds?: number;
-        api_key?: string;
-        clear_key?: boolean;
-    }): Promise<LLMSettingsDTO> {
-        return this.fetchJson<LLMSettingsDTO>(`${this.baseUrl}/api/settings/llm`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(patch),
-        });
-    }
-
-    /**
-     * 测试 LLM 连通性:POST /api/settings/llm/test。
-     *
-     * 传当前表单值(未保存也能测);api_key 留空表示沿用已保存的 Key。
-     * 业务失败(Key 错、模型名不存在)以 ok=false + error 返回,不抛异常。
-     */
-    async testLLMSettings(patch: {
-        provider?: "openai_compat" | "anthropic";
-        base_url?: string;
-        model?: string;
-        max_tokens?: number;
-        timeout_seconds?: number;
-        api_key?: string;
-    }): Promise<TestConnectionResult> {
-        return this.fetchJson<TestConnectionResult>(`${this.baseUrl}/api/settings/llm/test`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(patch),
-        });
-    }
-
-    // ===== GTD Daily Sweep / Review (v12) =====
-
-    /** 手动触发一次 review:POST /api/daily-sweep/start → { job_ids }。 */
-    async startDailySweep(): Promise<{ job_ids: number[] }> {
-        return this.fetchJson<{ job_ids: number[] }>(`${this.baseUrl}/api/daily-sweep/start`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({}),
-        });
-    }
-
-    /** 拉当日 review 提议:GET /api/daily-sweep/today。 */
-    async getDailySweepToday(): Promise<DailySweepToday> {
-        return this.fetchJson<DailySweepToday>(`${this.baseUrl}/api/daily-sweep/today`);
-    }
-
-    /** 采纳一条提议:POST /api/daily-sweep/adopt(幂等;409 = version 冲突)。 */
-    async adoptDailySweep(body: {
-        change_id: string;
-        ai_job_id: number;
-        version: number;
-        proposal: ReviewProposal;
-    }): Promise<{ task_id: number; version_after: number; idempotent?: boolean }> {
-        return this.fetchJson<{ task_id: number; version_after: number; idempotent?: boolean }>(
-            `${this.baseUrl}/api/daily-sweep/adopt`,
-            {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-            },
-        );
-    }
-
-    /** 拒绝一条提议:POST /api/daily-sweep/reject → 204。 */
-    async rejectDailySweep(body: { change_id: string }): Promise<void> {
-        return this.request(`${this.baseUrl}/api/daily-sweep/reject`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-        });
-    }
-
-    /** 读 Daily Sweep 设置。 */
-    async getDailySweepSettings(): Promise<DailySweepSettings> {
-        return this.fetchJson<DailySweepSettings>(`${this.baseUrl}/api/settings/daily-sweep`);
-    }
-
-    /** 写 Daily Sweep 设置(字段可选)。非法时间后端 400 daily_sweep.invalid_time。 */
-    async updateDailySweepSettings(patch: {
-        enabled?: boolean;
-        time?: string;
-    }): Promise<DailySweepSettings> {
-        return this.fetchJson<DailySweepSettings>(`${this.baseUrl}/api/settings/daily-sweep`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(patch),
-        });
     }
 
     // ===== Scheduler (Task 9) =====

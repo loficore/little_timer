@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { tasksScheduledOnDate } from "../../../components/Schedule/fromTasks";
-import type { TaskDTO } from "../../../types/aigtd";
+import type { TaskDTO } from "../../../types/tasks";
 
 function at(day: number, hour: number, minute = 0): number {
   return Math.floor(new Date(2026, 10, day, hour, minute).getTime() / 1000);
@@ -15,7 +15,6 @@ function makeTask(overrides: Partial<TaskDTO> = {}): TaskDTO {
     estimated_minutes: 30,
     order_index: 0,
     source: "manual",
-    ai_status: "done",
     version: 1,
     priority_score: 3,
     urgency_score: 5,

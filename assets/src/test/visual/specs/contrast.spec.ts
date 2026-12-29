@@ -4,7 +4,7 @@ import { expectButtonContrast } from "../helpers/contrast";
 
 const baseURL = "http://127.0.0.1:5173";
 
-type PageId = "timer" | "habits" | "plan" | "settings" | "aigtd";
+type PageId = "timer" | "habits" | "plan" | "settings";
 
 const CASES: Array<[name: string, page: PageId, testid: string, min: number]> = [
   ["timer 开始", "timer", "timer-start", 4.5],
@@ -12,7 +12,6 @@ const CASES: Array<[name: string, page: PageId, testid: string, min: number]> = 
   ["习惯集添加", "habits", "create-habit-set", 4.5],
   ["调度运行", "plan", "run-scheduler", 4.5],
   ["壁纸入口", "settings", "wallpaper-entry", 3.0],
-  ["AIGTD 提交", "aigtd", "aigtd-submit", 3.0],
 ];
 
 interface ServerSettings {
@@ -76,10 +75,6 @@ async function gotoPage(page: Page, id: PageId): Promise<void> {
   await page.locator(`[data-testid="nav-${id}"]:visible`).first().click();
   if (id === "settings") {
     await page.locator('[data-testid="tab-basic"]:visible').first().click();
-  }
-  if (id === "aigtd") {
-    // 空输入时提交箭头 disabled（opacity 干扰采样），填入文本使其进入可用态
-    await page.locator('[data-testid="capture-input"]').fill("对比度采样");
   }
   await page.waitForTimeout(400);
 }

@@ -291,62 +291,6 @@
     "restore": "Restore",
     "delete": "Delete"
   },
-  "aigtd": {
-    "title": "AI GTD",
-    "nav_label": "AI GTD",
-    "nav_label_short": "AI",
-    "capture_placeholder": "Capture a thought, press Enter to submit…",
-    "capture_hint": "Cmd/Ctrl + Enter to submit",
-    "submit": "Capture",
-    "status_inbox": "Inbox",
-    "status_parsing": "AI processing",
-    "status_parsed": "Parsed",
-    "status_error": "Parse failed",
-    "action_reparse": "Reparse",
-    "action_archive": "Archive",
-    "action_edit": "Edit",
-    "action_done": "Done",
-    "empty": "Nothing here yet — write something",
-    "error_required": "Content cannot be empty",
-    "error_too_long": "Content too long (max 2000 chars)",
-    "parse_failed_title": "Parse failed",
-    "parse_failed_retry": "Click to reparse",
-    "task_count": "{count} tasks",
-    "edit_title": "Edit task #{id}",
-    "section_basic": "Details",
-    "section_scores": "Scores",
-    "field_title": "Title",
-    "field_notes": "Notes",
-    "field_due_date": "Due date",
-    "section_subtasks": "Steps",
-    "subtask_add": "Add step",
-    "subtask_delete": "Delete step",
-    "subtask_title": "Step",
-    "subtask_minutes": "minutes",
-    "subtasks_empty": "No steps yet — add one",
-    "field_estimated_minutes": "Estimated minutes",
-    "subtask_invalid": "Step title cannot be empty"
-  },
-  "llm_settings": {
-    "title": "AI",
-    "provider": "Provider",
-    "provider_openai_compat": "OpenAI compatible",
-    "provider_anthropic": "Anthropic",
-    "base_url": "API Base URL",
-    "model": "Model",
-    "max_tokens": "Max tokens",
-    "timeout_seconds": "Timeout (sec)",
-    "api_key": "API Key",
-    "api_key_set": "Set",
-    "api_key_masked_hint": "Only last 4 shown",
-    "clear_key": "Clear API Key",
-    "test_connection": "Test connection",
-    "testing": "Testing…",
-    "test_ok": "Connected ({latency}ms)",
-    "test_fail": "Connection failed: {error}",
-    "not_unlocked": "Please unlock the master password in backup settings first",
-    "saved": "Saved"
-  },
   "score": {
     "priority": "Priority",
     "urgency": "Urgency",
@@ -361,9 +305,7 @@
   "plan": {
     "title": "Plan",
     "nav_label": "Plan",
-    "nav_label_short": "Plan",
-    "tab_schedule": "Schedule",
-    "tab_review": "Review"
+    "nav_label_short": "Plan"
   },
   "schedule": {
     "run": "Run Scheduler",
@@ -379,20 +321,8 @@
     "block_start": "Start",
     "block_end": "End",
     "block_invalid": "End must be later than start",
-    "block_remove": "Unschedule"
-  },
-  "dailySweep": {
-    "start": "Run Review Now",
-    "adopt": "Adopt",
-    "reject": "Reject",
-    "adopted": "Adopted",
-    "empty": "No proposals to handle today. Tap the button above to start a review.",
-    "sweptAt": "Last swept: {at}",
-    "settings": {
-      "title": "Daily Review",
-      "enabled": "Enable auto review",
-      "time": "Trigger time"
-    }
+    "block_remove": "Unschedule",
+    "edit": "Edit"
   },
   "credentials": {
     "status": "Credential custody",
@@ -402,7 +332,7 @@
     "format": "Credential file format unsupported",
     "format_detail": "The credential file on disk is an old (v1) or unencrypted format that this version no longer reads — your system key service itself is working. Press Reset credentials below to discard the old file, then enter your credentials once more.",
     "reset": "Reset credentials",
-    "reset_confirm": "Resetting deletes the master key from your system keyring and clears every saved credential (LLM API key, WebDAV / S3 backup credentials). You will need to re-enter them all. Continue?",
+    "reset_confirm": "Resetting deletes the master key from your system keyring and clears every saved credential (API key, WebDAV / S3 backup credentials). You will need to re-enter them all. Continue?",
     "reset_done": "Credentials reset",
     "reset_failed": "Reset failed — check that the system key service is available",
     "backend": {

@@ -4,7 +4,6 @@ import { TimerPage } from "./TimerPage";
 import { HabitsPage } from "./HabitsPage";
 import { SettingsPage } from "./Settings.tsx";
 import { StatsPage } from "./Stats.tsx";
-import { AIGtdPage } from "./AIGtdPage";
 import { PlanPage } from "./PlanPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ToastContainer, showToast } from "./components/common/Toast";
@@ -13,9 +12,9 @@ import { useAppSettings, logWallpaperDebug } from "./hooks/useAppSettings";
 import { resolveWallpaperUrl, WALLPAPER_FALLBACK_GRADIENT } from "./utils/constants";
 import { t } from "./utils/i18n";
 import { capabilities, type PlatformCapabilities } from "./utils/platformApi";
-import { TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, SparklesIconComponent, CalendarIcon } from "./utils/icons";
+import { TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, CalendarIcon } from "./utils/icons";
 
-type Page = "timer" | "habits" | "aigtd" | "plan" | "stats" | "settings";
+type Page = "timer" | "habits" | "plan" | "stats" | "settings";
 
 /**
  * 页面 → 能力字段。当前页能力被收回时回退 timer，避免渲染不可用的页面。
@@ -23,7 +22,6 @@ type Page = "timer" | "habits" | "aigtd" | "plan" | "stats" | "settings";
 const PAGE_CAPABILITY: Record<Page, keyof PlatformCapabilities> = {
   timer: "timer",
   habits: "habits",
-  aigtd: "tasks",
   plan: "schedule",
   stats: "habits",
   settings: "settings",
@@ -223,7 +221,6 @@ export const App = () => {
             {page === "stats" && (
               <StatsPage onBackClick={() => navigateTo("timer")} />
             )}
-            {page === "aigtd" && <AIGtdPage />}
             {page === "plan" && <PlanPage />}
             {page === "settings" && (
               <SettingsPage
@@ -264,18 +261,6 @@ export const App = () => {
           <HabitsIconComponent className="h-5 w-5" />
           <span className="btm-nav-label">{t("nav.habits")}</span>
         </button>
-        {capabilities.tasks && (
-          <button
-            type="button"
-            data-testid="nav-aigtd"
-            aria-current={page === "aigtd" ? "page" : undefined}
-            className={`my-bottom-nav-item ${page === "aigtd" ? "active" : ""}`}
-            onClick={() => navigateTo("aigtd")}
-          >
-            <SparklesIconComponent className="h-5 w-5" />
-            <span className="btm-nav-label">{t("aigtd.nav_label_short")}</span>
-          </button>
-        )}
         {capabilities.schedule && (
           <button
             type="button"

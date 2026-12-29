@@ -39,16 +39,11 @@ import type {
   WallpaperUploadResult,
 } from "../types/api";
 import type {
-  DailySweepSettings,
-  DailySweepToday,
-  LLMSettingsDTO,
-  ReviewProposal,
   ScheduleApplyPlacement,
   SchedulerPlan,
   SubtaskDTO,
   TaskDTO,
-  TestConnectionResult,
-} from "../types/aigtd";
+} from "../types/tasks";
 
 /**
  * TaskScoresPatch —— PATCH /api/tasks/:id/scores 的请求体形状。
@@ -83,18 +78,14 @@ export interface PlatformCapabilities {
   backup: boolean;
   /** 应用设置读写。 */
   settings: boolean;
-  /** AIGTD 任务（capture / 解析 / 子任务 / 评分）。 */
+  /** 待办任务（创建 / 更新 / 子任务 / 评分）。 */
   tasks: boolean;
   /** 调度预览与落库。 */
   schedule: boolean;
-  /** LLM 设置的读写与连通性测试。 */
-  llmSettings: boolean;
   /** 凭据状态查询、重置与锁定。 */
   credentials: boolean;
   /** 壁纸上传 / 列表 / 删除 / 远程拉取。 */
   wallpaper: boolean;
-  /** 每日梳理（daily sweep）与 review 采纳。 */
-  dailySweep: boolean;
 }
 
 /**
@@ -116,10 +107,8 @@ export const capabilities: PlatformCapabilities = {
   settings: true,
   tasks: !isAndroid,
   schedule: !isAndroid,
-  llmSettings: !isAndroid,
   credentials: !isAndroid,
   wallpaper: !isAndroid,
-  dailySweep: !isAndroid,
 };
 
 /**
@@ -130,7 +119,7 @@ export const capabilities: PlatformCapabilities = {
  */
 export class UnsupportedOnPlatformError extends Error {
   /**
-   * @param feature 用户可读的功能名，例如 "AIGTD"。
+   * @param feature 用户可读的功能名，例如 "待办"。
    */
   constructor(feature: string) {
     super(`${feature}在当前平台不可用`);
@@ -184,7 +173,7 @@ export interface TimerApi {
 }
 
 /**
- * 设置域：应用设置与 LLM 设置。
+ * 设置域：应用设置。
  */
 export interface SettingsApi {
   /** @returns 应用设置 */
@@ -194,33 +183,6 @@ export interface SettingsApi {
    * @param settings 要更新的设置对象
    */
   updateSettings(settings: object): Promise<void>;
-  /** @returns LLM 设置 */
-  getLLMSettings(): Promise<LLMSettingsDTO>;
-  /**
-   * 写 LLM 设置（任意字段可选）
-   * @param patch 要更新的字段
-   */
-  updateLLMSettings(patch: {
-    provider?: "openai_compat" | "anthropic";
-    base_url?: string;
-    model?: string;
-    max_tokens?: number;
-    timeout_seconds?: number;
-    api_key?: string;
-    clear_key?: boolean;
-  }): Promise<LLMSettingsDTO>;
-  /**
-   * 测试 LLM 连通性（业务失败以 ok=false 返回，不抛异常）
-   * @param patch 当前表单值；api_key 留空表示沿用已保存的 Key
-   */
-  testLLMSettings(patch: {
-    provider?: "openai_compat" | "anthropic";
-    base_url?: string;
-    model?: string;
-    max_tokens?: number;
-    timeout_seconds?: number;
-    api_key?: string;
-  }): Promise<TestConnectionResult>;
 }
 
 /**
@@ -379,37 +341,9 @@ export interface WallpaperApi {
 }
 
 /**
- * AIGTD 域：任务 / 子任务 / 解析任务状态。
+ * 待办域：任务 / 子任务。
  */
 export interface TaskApi {
-  /**
-   * 提交一条随手记 → 异步拆解
-   * @param rawText 原始文本
-   * @param source 来源（默认 manual）
-   */
-  captureAIGtd(rawText: string, source?: string): Promise<{ task_id: number }>;
-  /**
-   * 重新解析一个 task（可选覆盖原文）
-   * @param taskId 任务 ID
-   * @param version 任务当前版本
-   * @param newRawText 新原文（可选）
-   */
-  reparseAIGtd(
-    taskId: number,
-    version: number,
-    newRawText?: string,
-  ): Promise<{ job_id: number }>;
-  /**
-   * 查询任务当前 AI 处理状态
-   * @param taskId 任务 ID
-   */
-  getAIGtdJob(taskId: number): Promise<{
-    task_id: number;
-    ai_status: string;
-    ai_error?: string;
-    latest_job_id?: number;
-    attempts?: number;
-  }>;
   /**
    * 列出顶层任务（可按状态过滤）
    * @param status 状态过滤
@@ -421,7 +355,7 @@ export interface TaskApi {
    */
   getTask(id: number): Promise<TaskDTO>;
   /**
-   * 直接创建任务（不经过 AI）
+   * 直接创建任务
    * @param title 标题
    * @param notes 备注（可选）
    */
@@ -514,41 +448,6 @@ export interface ScheduleApi {
 }
 
 /**
- * 每日梳理域：review 触发、提议采纳 / 拒绝与设置。
- */
-export interface DailySweepApi {
-  /** 手动触发一次 review */
-  startDailySweep(): Promise<{ job_ids: number[] }>;
-  /** @returns 当日的 review 提议 */
-  getDailySweepToday(): Promise<DailySweepToday>;
-  /**
-   * 采纳一条提议（幂等；409 = version 冲突）
-   * @param body 采纳请求体
-   */
-  adoptDailySweep(body: {
-    change_id: string;
-    ai_job_id: number;
-    version: number;
-    proposal: ReviewProposal;
-  }): Promise<{ task_id: number; version_after: number; idempotent?: boolean }>;
-  /**
-   * 拒绝一条提议
-   * @param body 拒绝请求体
-   */
-  rejectDailySweep(body: { change_id: string }): Promise<void>;
-  /** @returns 每日梳理设置 */
-  getDailySweepSettings(): Promise<DailySweepSettings>;
-  /**
-   * 写每日梳理设置（字段可选；非法时间后端 400）
-   * @param patch 要更新的字段
-   */
-  updateDailySweepSettings(patch: {
-    enabled?: boolean;
-    time?: string;
-  }): Promise<DailySweepSettings>;
-}
-
-/**
  * 两条 transport 必须共同满足的完整契约。
  */
 export type PlatformApi = TimerApi &
@@ -558,5 +457,4 @@ export type PlatformApi = TimerApi &
   CredentialApi &
   WallpaperApi &
   TaskApi &
-  ScheduleApi &
-  DailySweepApi;
+  ScheduleApi;

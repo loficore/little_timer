@@ -10,7 +10,7 @@
  */
 
 import { useState } from "preact/hooks";
-import type { TaskDTO } from "../../types/aigtd";
+import type { TaskDTO } from "../../types/tasks";
 import { getAPIClient } from "../../utils/apiClientSingleton";
 import { VersionConflictError } from "../../utils/apiClient";
 import { showToast } from "../common/Toast";

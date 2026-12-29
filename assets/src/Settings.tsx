@@ -5,14 +5,12 @@ import { TabPanel } from "./components/TabPanel";
 import { BasicSettings } from "./components/BasicSettings";
 import { WallpaperModal } from "./components/WallpaperModal";
 import { BackupTab } from "./components/settings/BackupTab";
-import { LLMSettings } from "./components/settings/LLMSettings";
-import { DailySweepSettings } from "./components/settings/DailySweepSettings";
 import { GalleryContent } from "./components/GalleryContent";
 import { t, setLanguage } from "./utils/i18n";
-import { getAPIClient, supportsDailySweep } from "./utils/apiClientSingleton";
+import { getAPIClient } from "./utils/apiClientSingleton";
 import type { BackupConfig } from "./types/api";
 import { isPerfDebugEnabled, isWebViewRuntime, logPerf } from "./utils/logger";
-import { CheckIconComponent, ResetIcon, SettingsIcon, BackupIcon, PhotoIconComponent, SparklesIconComponent } from "./utils/icons";
+import { CheckIconComponent, ResetIcon, SettingsIcon, BackupIcon, PhotoIconComponent } from "./utils/icons";
 import { loadAudioPreferences, normalizeAudioPreferences, saveAudioPreferences, DEFAULT_AUDIO_PREFERENCES } from "./utils/audio";
 import { STORAGE_KEYS } from "./utils/constants";
 import { applyTheme, applyLightStyle } from "./hooks/useAppSettings";
@@ -25,14 +23,9 @@ interface SettingsPageProps {
 
 const TABS: { id: string; labelKey: string; icon?: VNode }[] = [
   { id: "basic", labelKey: "settings.tabs.basic", icon: <SettingsIcon /> },
-  { id: "llm", labelKey: "llm_settings.title", icon: <SparklesIconComponent /> },
-  { id: "daily-sweep", labelKey: "dailySweep.settings.title", icon: <SparklesIconComponent /> },
   { id: "backup", labelKey: "settings.tabs.backup", icon: <BackupIcon /> },
   { id: "gallery", labelKey: "gallery.title", icon: <PhotoIconComponent /> },
 ];
-
-// Android 每日梳理后端绑定未落地(GitHub issue #41),能力探测为 false 时隐藏标签页
-const visibleTabs = supportsDailySweep ? TABS : TABS.filter((tab) => tab.id !== "daily-sweep");
 
 interface BasicSettingsConfig {
   timezone: number;
@@ -454,7 +447,7 @@ export const SettingsPage: FunctionalComponent<SettingsPageProps> = ({
         />
 
         <TabPanel
-          tabs={visibleTabs.map((tab) => ({ ...tab, label: t(tab.labelKey) }))}
+          tabs={TABS.map((tab) => ({ ...tab, label: t(tab.labelKey) }))}
           activeTab={activeTab}
           onTabChange={handleTabChange}
           isAnimated={animationsEnabled}
@@ -480,8 +473,6 @@ export const SettingsPage: FunctionalComponent<SettingsPageProps> = ({
             />
           )}
           {activeTab === "gallery" && <GalleryContent />}
-          {activeTab === "llm" && <LLMSettings />}
-          {activeTab === "daily-sweep" && <DailySweepSettings />}
         </TabPanel>
 
         <div

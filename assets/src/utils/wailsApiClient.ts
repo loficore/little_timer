@@ -36,16 +36,11 @@ import type {
   Settings,
 } from "../types/api";
 import type {
-  DailySweepSettings,
-  DailySweepToday,
-  LLMSettingsDTO,
-  ReviewProposal,
   ScheduleApplyPlacement,
   SchedulerPlan,
   SubtaskDTO,
   TaskDTO,
-  TestConnectionResult,
-} from "../types/aigtd";
+} from "../types/tasks";
 import { UnsupportedOnPlatformError, isAndroid, type PlatformApi, type TaskScoresPatch } from "./platformApi";
 
 /* eslint-disable @typescript-eslint/require-await */
@@ -82,7 +77,7 @@ async function _loadBindings() {
 /**
  * Wails API 客户端 — 封装所有与后端通信的 Wails Go 绑定方法
  *
- * 显式 `implements PlatformApi`：Android 侧未落地的域（AIGTD / 调度 / LLM 设置 /
+ * 显式 `implements PlatformApi`：Android 侧未落地的域（待办 / 调度 /
  * 凭据）也必须有方法，统一抛 `UnsupportedOnPlatformError`。这些入口本就由
  * `capabilities` 隐藏，方法存在只为让两条 transport 共享同一契约。
  */
@@ -446,109 +441,16 @@ export class WailsAPIClient implements PlatformApi {
   async fetchWallpaperByUrl(_url: string): Promise<WallpaperUploadResult> {
     return { filename: "" };
   }
-  // ===== GTD Daily Sweep / Review (v12) =====
-  // 入口已由 capabilities.dailySweep 隐藏，此处的 throw 是深链兜底的内部
-  // 不变量；错误文案即用户可见口径。绑定补齐跟踪见 GitHub issue #41。
-  /**
-   * 手动触发一次 review（当前平台未实现，见 issue #41）。
-   */
-  async startDailySweep(): Promise<{ job_ids: number[] }> {
-    return this.unsupported("每日梳理");
-  }
-
-  /**
-   * 拉当日 review 提议（当前平台未实现，见 issue #41）。
-   */
-  async getDailySweepToday(): Promise<DailySweepToday> {
-    return this.unsupported("每日梳理");
-  }
-
-  /**
-   * 采纳一条提议（当前平台未实现，见 issue #41）。
-   * @param _body 采纳请求体
-   */
-  async adoptDailySweep(_body: {
-    change_id: string;
-    ai_job_id: number;
-    version: number;
-    proposal: ReviewProposal;
-  }): Promise<{ task_id: number; version_after: number; idempotent?: boolean }> {
-    return this.unsupported("每日梳理");
-  }
-
-  /**
-   * 拒绝一条提议（当前平台未实现，见 issue #41）。
-   * @param _body 拒绝请求体
-   */
-  async rejectDailySweep(_body: { change_id: string }): Promise<void> {
-    return this.unsupported("每日梳理");
-  }
-
-  /**
-   * 读每日梳理设置（当前平台未实现，见 issue #41）。
-   */
-  async getDailySweepSettings(): Promise<DailySweepSettings> {
-    return this.unsupported("每日梳理");
-  }
-
-  /**
-   * 写每日梳理设置（当前平台未实现，见 issue #41）。
-   * @param _patch 要更新的字段
-   */
-  async updateDailySweepSettings(_patch: {
-    enabled?: boolean;
-    time?: string;
-  }): Promise<DailySweepSettings> {
-    return this.unsupported("每日梳理");
-  }
-
   // ===== Android 未实现的域（入口由 capabilities 隐藏）=====
   // 这些方法存在只为满足 PlatformApi：桌面 / Web 走 HTTP，Android 的
   // Wails 绑定尚未暴露对应服务。调用即抛 UnsupportedOnPlatformError。
-
-  /**
-   * 提交一条随手记 → 异步拆解（Android 未实现）。
-   * @param _rawText 原始文本
-   * @param _source 来源
-   */
-  async captureAIGtd(_rawText: string, _source?: string): Promise<{ task_id: number }> {
-    return this.unsupported("AIGTD");
-  }
-
-  /**
-   * 重新解析一个 task（Android 未实现）。
-   * @param _taskId 任务 ID
-   * @param _version 任务当前版本
-   * @param _newRawText 新原文（可选）
-   */
-  async reparseAIGtd(
-    _taskId: number,
-    _version: number,
-    _newRawText?: string,
-  ): Promise<{ job_id: number }> {
-    return this.unsupported("AIGTD");
-  }
-
-  /**
-   * 查询任务当前 AI 处理状态（Android 未实现）。
-   * @param _taskId 任务 ID
-   */
-  async getAIGtdJob(_taskId: number): Promise<{
-    task_id: number;
-    ai_status: string;
-    ai_error?: string;
-    latest_job_id?: number;
-    attempts?: number;
-  }> {
-    return this.unsupported("AIGTD");
-  }
 
   /**
    * 列出顶层任务（Android 未实现）。
    * @param _status 状态过滤
    */
   async listTasks(_status?: string): Promise<TaskDTO[]> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -556,7 +458,7 @@ export class WailsAPIClient implements PlatformApi {
    * @param _id 任务 ID
    */
   async getTask(_id: number): Promise<TaskDTO> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -565,7 +467,7 @@ export class WailsAPIClient implements PlatformApi {
    * @param _notes 备注（可选）
    */
   async createTask(_title: string, _notes?: string): Promise<TaskDTO> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -574,7 +476,7 @@ export class WailsAPIClient implements PlatformApi {
    * @param _patch 要更新的字段
    */
   async updateTask(_id: number, _patch: Partial<TaskDTO>): Promise<TaskDTO> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -583,7 +485,7 @@ export class WailsAPIClient implements PlatformApi {
    * @param _version 任务当前版本
    */
   async deleteTask(_id: number, _version: number): Promise<void> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -599,7 +501,7 @@ export class WailsAPIClient implements PlatformApi {
     _status: "active" | "done",
     _version: number,
   ): Promise<void> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -615,7 +517,7 @@ export class WailsAPIClient implements PlatformApi {
     _patch: { title?: string; estimated_minutes?: number; status?: "active" | "done" | "archived" },
     _version: number,
   ): Promise<void> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -629,7 +531,7 @@ export class WailsAPIClient implements PlatformApi {
     _body: { title: string; estimated_minutes: number; order_index: number },
     _version: number,
   ): Promise<SubtaskDTO> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -639,7 +541,7 @@ export class WailsAPIClient implements PlatformApi {
    * @param _version 用于通过 ConflictGuard 的版本号
    */
   async deleteSubtask(_taskId: number, _subId: number, _version: number): Promise<void> {
-    return this.unsupported("AIGTD");
+    return this.unsupported("待办");
   }
 
   /**
@@ -648,45 +550,7 @@ export class WailsAPIClient implements PlatformApi {
    * @param _body 评分 patch
    */
   async patchTaskScores(_id: number, _body: TaskScoresPatch): Promise<TaskDTO> {
-    return this.unsupported("AIGTD");
-  }
-
-  /**
-   * 读 LLM 设置（Android 未实现）。
-   */
-  async getLLMSettings(): Promise<LLMSettingsDTO> {
-    return this.unsupported("大模型设置");
-  }
-
-  /**
-   * 写 LLM 设置（Android 未实现）。
-   * @param _patch 要更新的字段
-   */
-  async updateLLMSettings(_patch: {
-    provider?: "openai_compat" | "anthropic";
-    base_url?: string;
-    model?: string;
-    max_tokens?: number;
-    timeout_seconds?: number;
-    api_key?: string;
-    clear_key?: boolean;
-  }): Promise<LLMSettingsDTO> {
-    return this.unsupported("大模型设置");
-  }
-
-  /**
-   * 测试 LLM 连通性（Android 未实现）。
-   * @param _patch 当前表单值
-   */
-  async testLLMSettings(_patch: {
-    provider?: "openai_compat" | "anthropic";
-    base_url?: string;
-    model?: string;
-    max_tokens?: number;
-    timeout_seconds?: number;
-    api_key?: string;
-  }): Promise<TestConnectionResult> {
-    return this.unsupported("大模型设置");
+    return this.unsupported("待办");
   }
 
   /**

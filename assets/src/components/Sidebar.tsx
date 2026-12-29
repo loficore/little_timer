@@ -6,9 +6,10 @@
 import type { FunctionalComponent } from "preact";
 import { t } from "../utils/i18n";
 import { useAppVersion } from "../hooks/useAppVersion";
-import { capabilities, type PlatformCapabilities } from "../utils/platformApi";import { StarIconComponent, TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, CalendarIcon, SparklesIconComponent } from "../utils/icons";
+import { capabilities, type PlatformCapabilities } from "../utils/platformApi";
+import { StarIconComponent, TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, CalendarIcon } from "../utils/icons";
 
-type Page = "timer" | "habits" | "aigtd" | "plan" | "stats" | "settings";
+type Page = "timer" | "habits" | "plan" | "stats" | "settings";
 
 interface SidebarProps {
     /** 当前所在页面 */
@@ -41,14 +42,6 @@ const navItems: {
         capability: "habits" as const,
         icon: (
             <HabitsIconComponent className="h-5 w-5" />
-        ),
-    },
-    {
-        id: "aigtd" as const,
-        labelKey: "aigtd.nav_label",
-        capability: "tasks" as const,
-        icon: (
-            <SparklesIconComponent className="h-5 w-5" />
         ),
     },
     {

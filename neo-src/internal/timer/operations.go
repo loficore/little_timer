@@ -141,13 +141,18 @@ func (o *Operations) Reset() {
 // resetSession 清指针并删除当前 timer_session 行。调用方必须持有 App 写锁。
 func (o *Operations) resetSession() {
 	sessionID := o.rt.SessionID()
-	o.rt.SetSessionID(nil)
-	habitID := o.rt.HabitID()
-	o.rt.SetHabitID(nil)
+	o.clearSessionPointers()
 	if sessionID != nil {
 		_ = o.rt.TimerStore().DeleteTimerSession(*sessionID)
 	}
-	log.Info("timer.session.reset", "session_id", sessionID, "habit_id", habitID)
+	log.Info("timer.session.reset", "session_id", sessionID)
+}
+
+// clearSessionPointers 只清空内存中的 session/habit 指针，不动 DB 行。
+// Finish 用它保留已结束的 timer_session 供统计聚合。调用方必须持有 App 写锁。
+func (o *Operations) clearSessionPointers() {
+	o.rt.SetSessionID(nil)
+	o.rt.SetHabitID(nil)
 }
 
 // saveProgress 把当前时钟状态写回活动的 timer_session 行。调用方必须持有
@@ -199,18 +204,32 @@ func (o *Operations) Finish() (FinishResult, error) {
 	clock := o.rt.ClockManager()
 
 	if sessionID != nil {
+		elapsed := clock.Update().GetElapsedSeconds()
+		// 先落盘最终 elapsed 与结束状态：FinishTimerSession 只改状态列，
+		// 不写 elapsed；已结束的 session 行保留下来供 /api/stats/focus 聚合。
+		if row, rerr := store.GetTimerSessionByID(*sessionID); rerr == nil {
+			state := clock.Update()
+			remaining := state.GetRemainingSeconds()
+			now := time.Now().Unix()
+			if uerr := store.UpdateTimerSession(
+				row.ID, elapsed, &remaining,
+				row.PausedTotalSeconds, row.PauseStartedAt, &now,
+				false, false, true,
+				row.CurrentRound, state.InRest(),
+			); uerr != nil {
+				log.Error("timer.session.finish save failed", "session_id", *sessionID, "error", uerr.Error())
+			}
+		}
 		if err := store.FinishTimerSession(*sessionID); err != nil {
 			log.Error("timer.session.finish failed", "session_id", *sessionID, "error", err.Error())
 			clock.HandleEvent(domain.UserFinishTimerEvent{})
-			elapsed := clock.Update().GetElapsedSeconds()
 			o.writeDailySession(habitID, elapsed)
 			o.resetSession()
 			return FinishResult{Status: "finished", ElapsedSeconds: elapsed}, nil
 		}
-		elapsed := clock.Update().GetElapsedSeconds()
 		log.Info("timer.session.finish", "session_id", *sessionID, "elapsed", elapsed)
 		o.writeDailySession(habitID, elapsed)
-		o.resetSession()
+		o.clearSessionPointers()
 		return FinishResult{Status: "finished", ElapsedSeconds: elapsed, SessionID: sessionID}, nil
 	}
 

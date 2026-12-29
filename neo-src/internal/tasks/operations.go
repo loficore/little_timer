@@ -286,15 +286,28 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateR
 			return UpdateResult{}, err
 		}
 	}
+	// 读取旧任务：用于 completed_at 迁移、子任务重复校验与 series_id 回填。
+	// 读不到时交给后续 UpdateTask 报乐观锁冲突。
+	var oldTask *domain.TaskRow
+	if old, _, gerr := o.store.GetTask(id); gerr == nil && old != nil {
+		oldTask = old
+	}
 	// 空串规则与 ClearRecurrenceRule 同义（同时清 count/until）。
 	if patch.RecurrenceRule != nil && strings.TrimSpace(*patch.RecurrenceRule) == "" {
 		patch.RecurrenceRule = nil
 		patch.ClearRecurrenceRule = true
 	}
-	if patch.RecurrenceRule != nil {
-		if _, rerr := recurrence.Parse(*patch.RecurrenceRule); rerr != nil {
-			if !errors.Is(rerr, recurrence.ErrEmpty) {
-				return UpdateResult{}, ErrInvalidRecurrence
+	effectiveRule := effectiveRecurrenceRule(oldTask, patch)
+	if strings.TrimSpace(effectiveRule) != "" {
+		// 重复规则只允许顶层任务（生效后的 parent_id 必须为空）。
+		if effectiveParentID(oldTask, patch) != nil {
+			return UpdateResult{}, ErrRecurrenceOnSubtask
+		}
+		if patch.RecurrenceRule != nil {
+			if _, rerr := recurrence.Parse(*patch.RecurrenceRule); rerr != nil {
+				if !errors.Is(rerr, recurrence.ErrEmpty) {
+					return UpdateResult{}, ErrInvalidRecurrence
+				}
 			}
 		}
 	}
@@ -365,29 +378,31 @@ func (o *Operations) Update(id int64, patch UpdatePatch, version int64) (UpdateR
 		fields.RecurrenceCount = &zero
 		fields.ClearRecurrenceUntil = true
 	}
+	// 顶层任务首次拥有非空规则且尚无 series_id 时回填为自身 id
+	// （不覆盖已有 series_id；移除规则时也不清空 series_id）。
+	if oldTask != nil && strings.TrimSpace(effectiveRule) != "" &&
+		effectiveParentID(oldTask, patch) == nil && oldTask.RecurrenceSeriesID == nil {
+		seriesID := id
+		fields.RecurrenceSeriesID = &seriesID
+	}
 	tagsChanged := patch.Tags != nil || patch.ClearTags
 	if tagsChanged {
 		// 仅改标签时也要经过版本乐观锁并 bump version。
 		fields.Touch = true
 	}
-	var oldTask *domain.TaskRow
-	if patch.Status != nil {
-		// 读取旧状态判定 completed_at 迁移；读不到时交给 UpdateTask 报乐观锁冲突。
-		if old, _, err := o.store.GetTask(id); err == nil && old != nil {
-			oldTask = old
-			if *patch.Status == domain.TaskStatusDone && old.Status != domain.TaskStatusDone {
-				now := time.Now().UTC()
-				fields.CompletedAt = &now
-			} else if *patch.Status != domain.TaskStatusDone && old.Status == domain.TaskStatusDone {
-				fields.ClearCompletedAt = true
-			}
+	if patch.Status != nil && oldTask != nil {
+		if *patch.Status == domain.TaskStatusDone && oldTask.Status != domain.TaskStatusDone {
+			now := time.Now().UTC()
+			fields.CompletedAt = &now
+		} else if *patch.Status != domain.TaskStatusDone && oldTask.Status == domain.TaskStatusDone {
+			fields.ClearCompletedAt = true
 		}
 	}
 	// 重复任务完成路径：同一事务内把原实例置 done 并克隆下一实例。
 	// Task 11 的 blocker 检查应插在此分支之前（同时覆盖普通完成与重复完成）。
 	if patch.Status != nil && *patch.Status == domain.TaskStatusDone &&
 		oldTask != nil && oldTask.Status != domain.TaskStatusDone &&
-		oldTask.ParentID == nil && effectiveRecurrenceRule(oldTask, patch) != "" {
+		oldTask.ParentID == nil && effectiveRule != "" {
 		next, nerr := o.buildNextRecurrence(oldTask, patch)
 		if nerr != nil {
 			return UpdateResult{}, nerr

@@ -401,3 +401,136 @@ func TestCreateRecurring_InvalidRuleRejected(t *testing.T) {
 		t.Fatalf("err=%v, want invalid_recurrence", err)
 	}
 }
+
+// TestUpdateRecurrence_OnSubtaskRejected: PATCH 给子任务设置重复规则（或把带规则的
+// 任务设为子任务）→ recurrence_on_subtask，且不落任何字段/不 bump version。
+func TestUpdateRecurrence_OnSubtaskRejected(t *testing.T) {
+	ops := New(newStore(t))
+	parentID := mustCreate(t, ops, "parent")
+
+	subID, err := ops.Create(CreateInput{Title: "child", ParentID: &parentID})
+	if err != nil {
+		t.Fatalf("create subtask: %v", err)
+	}
+	before := getRow(t, ops, subID)
+
+	_, err = ops.Update(subID, UpdatePatch{RecurrenceRule: strPtr("FREQ=DAILY")}, before.Version)
+	if !errors.Is(err, ErrRecurrenceOnSubtask) {
+		t.Fatalf("patch subtask rule err=%v, want ErrRecurrenceOnSubtask", err)
+	}
+	var de *Error
+	if !errors.As(err, &de) || de.Code != "recurrence_on_subtask" {
+		t.Fatalf("err=%v, want code recurrence_on_subtask", err)
+	}
+	after := getRow(t, ops, subID)
+	if after.RecurrenceRule != "" || after.RecurrenceSeriesID != nil || after.Version != before.Version {
+		t.Errorf("rejected patch persisted: rule=%q series=%v version=%d (want empty/nil/%d)",
+			after.RecurrenceRule, after.RecurrenceSeriesID, after.Version, before.Version)
+	}
+
+	// 同一次 PATCH 同时设置 parent_id + 规则 → 同样被拒且不落库。
+	plain := mustCreate(t, ops, "plain")
+	plainBefore := getRow(t, ops, plain)
+	_, err = ops.Update(plain, UpdatePatch{
+		ParentID:       &parentID,
+		RecurrenceRule: strPtr("FREQ=DAILY"),
+	}, plainBefore.Version)
+	if !errors.Is(err, ErrRecurrenceOnSubtask) {
+		t.Fatalf("patch parent+rule err=%v, want ErrRecurrenceOnSubtask", err)
+	}
+	plainAfter := getRow(t, ops, plain)
+	if plainAfter.ParentID != nil || plainAfter.RecurrenceRule != "" || plainAfter.Version != plainBefore.Version {
+		t.Errorf("rejected patch persisted: parent=%v rule=%q version=%d",
+			plainAfter.ParentID, plainAfter.RecurrenceRule, plainAfter.Version)
+	}
+
+	// 已带规则的顶层任务被改为子任务 → 同样拒绝。
+	recID, err := ops.Create(CreateInput{Title: "rec", RecurrenceRule: "FREQ=DAILY"})
+	if err != nil {
+		t.Fatalf("create recurring: %v", err)
+	}
+	recBefore := getRow(t, ops, recID)
+	_, err = ops.Update(recID, UpdatePatch{ParentID: &parentID}, recBefore.Version)
+	if !errors.Is(err, ErrRecurrenceOnSubtask) {
+		t.Fatalf("adopt recurring task err=%v, want ErrRecurrenceOnSubtask", err)
+	}
+	recAfter := getRow(t, ops, recID)
+	if recAfter.ParentID != nil || recAfter.Version != recBefore.Version {
+		t.Errorf("rejected adopt persisted: parent=%v version=%d", recAfter.ParentID, recAfter.Version)
+	}
+}
+
+// TestUpdateRecurring_BackfillsSeriesID: 非重复顶层任务 PATCH 加规则后回填
+// recurrence_series_id = id；COUNT=2 时共生成 2 个实例；移除规则不清空 series_id。
+func TestUpdateRecurring_BackfillsSeriesID(t *testing.T) {
+	ops, store := newRecurringOps(t)
+
+	id, err := ops.Create(CreateInput{
+		Title:   "plain",
+		DueDate: strPtr("2026-01-01"),
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	before := getRow(t, ops, id)
+	if before.RecurrenceSeriesID != nil {
+		t.Fatalf("new non-recurring series_id=%v, want nil", before.RecurrenceSeriesID)
+	}
+
+	res, err := ops.Update(id, UpdatePatch{
+		RecurrenceRule: strPtr("FREQ=DAILY;COUNT=2"),
+	}, before.Version)
+	if err != nil {
+		t.Fatalf("patch rule: %v", err)
+	}
+	if res.Task.RecurrenceSeriesID == nil || *res.Task.RecurrenceSeriesID != id {
+		t.Fatalf("series_id=%v, want %d", res.Task.RecurrenceSeriesID, id)
+	}
+	if res.Task.Version != before.Version+1 {
+		t.Errorf("version=%d, want %d (single normal bump)", res.Task.Version, before.Version+1)
+	}
+
+	done := domain.TaskStatusDone
+	res1, err := ops.Update(id, UpdatePatch{Status: &done}, res.Task.Version)
+	if err != nil {
+		t.Fatalf("first complete: %v", err)
+	}
+	if res1.NextTaskID == nil {
+		t.Fatal("first complete: next_task_id=nil, want non-nil")
+	}
+	next := getRow(t, ops, *res1.NextTaskID)
+	if next.RecurrenceSeriesID == nil || *next.RecurrenceSeriesID != id {
+		t.Errorf("next series_id=%v, want %d", next.RecurrenceSeriesID, id)
+	}
+
+	res2, err := ops.Update(next.ID, UpdatePatch{Status: &done}, next.Version)
+	if err != nil {
+		t.Fatalf("second complete: %v", err)
+	}
+	if res2.NextTaskID != nil {
+		t.Errorf("second complete: next_task_id=%d, want nil (COUNT=2 reached)", *res2.NextTaskID)
+	}
+	cnt, err := store.CountSeries(id)
+	if err != nil {
+		t.Fatalf("count series: %v", err)
+	}
+	if cnt != 2 {
+		t.Errorf("series count=%d, want 2", cnt)
+	}
+
+	// 移除规则不清空 series_id。
+	keepID, err := ops.Create(CreateInput{
+		Title:          "keep series",
+		RecurrenceRule: "FREQ=DAILY",
+	})
+	if err != nil {
+		t.Fatalf("create keep: %v", err)
+	}
+	cleared, err := ops.Update(keepID, UpdatePatch{ClearRecurrenceRule: true}, getRow(t, ops, keepID).Version)
+	if err != nil {
+		t.Fatalf("clear rule: %v", err)
+	}
+	if cleared.Task.RecurrenceSeriesID == nil || *cleared.Task.RecurrenceSeriesID != keepID {
+		t.Errorf("series_id after clear=%v, want %d (must not be cleared)", cleared.Task.RecurrenceSeriesID, keepID)
+	}
+}

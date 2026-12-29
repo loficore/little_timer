@@ -35,6 +35,20 @@ func (o *Operations) Location() *time.Location {
 	return defaultRecurrenceLocation()
 }
 
+// effectiveParentID 返回本次 PATCH 生效后的 parent_id（用于子任务重复校验）。
+func effectiveParentID(old *domain.TaskRow, patch UpdatePatch) *int64 {
+	if patch.ClearParentID {
+		return nil
+	}
+	if patch.ParentID != nil {
+		return patch.ParentID
+	}
+	if old != nil {
+		return old.ParentID
+	}
+	return nil
+}
+
 // effectiveRecurrenceRule 返回本次 PATCH 生效后的重复规则串。
 func effectiveRecurrenceRule(old *domain.TaskRow, patch UpdatePatch) string {
 	if patch.ClearRecurrenceRule {

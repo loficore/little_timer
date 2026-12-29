@@ -177,9 +177,17 @@ export interface TaskDayCountDTO {
   count: number;
 }
 
-/** 项目 / 标签维度的完成与未完成数量。 */
-export interface TaskNamedCountDTO {
-  id: number;
+/** 项目维度的完成与未完成数量。 */
+export interface TaskProjectCountDTO {
+  project_id: number;
+  name: string;
+  completed: number;
+  open: number;
+}
+
+/** 标签维度的完成与未完成数量。 */
+export interface TaskTagCountDTO {
+  tag_id: number;
   name: string;
   completed: number;
   open: number;
@@ -193,8 +201,8 @@ export interface TaskStatsDTO {
   completed: number;
   overdue_open: number;
   completion_by_day: TaskDayCountDTO[];
-  by_project: TaskNamedCountDTO[];
-  by_tag: TaskNamedCountDTO[];
+  by_project: TaskProjectCountDTO[];
+  by_tag: TaskTagCountDTO[];
 }
 
 /** 专注统计的一个分组项(无关联任务/项目的会话归入 key="unassigned")。 */

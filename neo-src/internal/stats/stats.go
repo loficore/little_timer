@@ -23,9 +23,17 @@ type DayCount struct {
 	Count int    `json:"count"`
 }
 
-// NamedCount 是项目/标签维度的完成与未完成数量。
-type NamedCount struct {
-	ID        int64  `json:"id"`
+// ProjectCount 是项目维度的完成与未完成数量。
+type ProjectCount struct {
+	ProjectID int64  `json:"project_id"`
+	Name      string `json:"name"`
+	Completed int    `json:"completed"`
+	Open      int    `json:"open"`
+}
+
+// TagCount 是标签维度的完成与未完成数量。
+type TagCount struct {
+	TagID     int64  `json:"tag_id"`
 	Name      string `json:"name"`
 	Completed int    `json:"completed"`
 	Open      int    `json:"open"`
@@ -33,12 +41,12 @@ type NamedCount struct {
 
 // TaskStats 是待办统计结果。
 type TaskStats struct {
-	Created         int          `json:"created"`
-	Completed       int          `json:"completed"`
-	OverdueOpen     int          `json:"overdue_open"`
-	CompletionByDay []DayCount   `json:"completion_by_day"`
-	ByProject       []NamedCount `json:"by_project"`
-	ByTag           []NamedCount `json:"by_tag"`
+	Created         int            `json:"created"`
+	Completed       int            `json:"completed"`
+	OverdueOpen     int            `json:"overdue_open"`
+	CompletionByDay []DayCount     `json:"completion_by_day"`
+	ByProject       []ProjectCount `json:"by_project"`
+	ByTag           []TagCount     `json:"by_tag"`
 }
 
 // FocusEntry 是专注统计的一个分组项。Key 对 task/project 为数字 ID，
@@ -68,8 +76,8 @@ type FocusStats struct {
 func QueryTaskStats(db *sql.DB, from, to time.Time, tz *time.Location) (TaskStats, error) {
 	out := TaskStats{
 		CompletionByDay: []DayCount{},
-		ByProject:       []NamedCount{},
-		ByTag:           []NamedCount{},
+		ByProject:       []ProjectCount{},
+		ByTag:           []TagCount{},
 	}
 	if tz == nil {
 		tz = time.UTC
@@ -124,8 +132,8 @@ func QueryTaskStats(db *sql.DB, from, to time.Time, tz *time.Location) (TaskStat
 	}
 	defer projectRows.Close()
 	for projectRows.Next() {
-		var n NamedCount
-		if err := projectRows.Scan(&n.ID, &n.Name, &n.Completed, &n.Open); err != nil {
+		var n ProjectCount
+		if err := projectRows.Scan(&n.ProjectID, &n.Name, &n.Completed, &n.Open); err != nil {
 			return out, fmt.Errorf("stats: scan by_project: %w", err)
 		}
 		out.ByProject = append(out.ByProject, n)
@@ -151,8 +159,8 @@ func QueryTaskStats(db *sql.DB, from, to time.Time, tz *time.Location) (TaskStat
 	}
 	defer tagRows.Close()
 	for tagRows.Next() {
-		var n NamedCount
-		if err := tagRows.Scan(&n.ID, &n.Name, &n.Completed, &n.Open); err != nil {
+		var n TagCount
+		if err := tagRows.Scan(&n.TagID, &n.Name, &n.Completed, &n.Open); err != nil {
 			return out, fmt.Errorf("stats: scan by_tag: %w", err)
 		}
 		out.ByTag = append(out.ByTag, n)

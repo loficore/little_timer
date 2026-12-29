@@ -89,8 +89,8 @@ describe("StatsPage 待办统计", () => {
       completed: 7,
       overdue_open: 3,
       completion_by_day: [],
-      by_project: [{ id: 1, name: "工作", completed: 4, open: 2 }],
-      by_tag: [{ id: 2, name: "紧急", completed: 1, open: 1 }],
+      by_project: [{ project_id: 1, name: "工作", completed: 4, open: 2 }],
+      by_tag: [{ tag_id: 2, name: "紧急", completed: 1, open: 1 }],
     });
     mocks.client.getFocusStats.mockResolvedValue({
       total_seconds: 3600,

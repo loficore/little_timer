@@ -119,25 +119,25 @@ func TestQueryTaskStats(t *testing.T) {
 	if len(got.ByProject) != 2 {
 		t.Fatalf("by_project = %+v, want 2 entries", got.ByProject)
 	}
-	if got.ByProject[0].ID != p1 || got.ByProject[0].Name != "工作" ||
+	if got.ByProject[0].ProjectID != p1 || got.ByProject[0].Name != "工作" ||
 		got.ByProject[0].Completed != 1 || got.ByProject[0].Open != 1 {
-		t.Errorf("by_project[0] = %+v, want {id:%d 工作 1/1}", got.ByProject[0], p1)
+		t.Errorf("by_project[0] = %+v, want {project_id:%d 工作 1/1}", got.ByProject[0], p1)
 	}
-	if got.ByProject[1].ID != p2 || got.ByProject[1].Name != "生活" ||
+	if got.ByProject[1].ProjectID != p2 || got.ByProject[1].Name != "生活" ||
 		got.ByProject[1].Completed != 0 || got.ByProject[1].Open != 1 {
-		t.Errorf("by_project[1] = %+v, want {id:%d 生活 0/1}", got.ByProject[1], p2)
+		t.Errorf("by_project[1] = %+v, want {project_id:%d 生活 0/1}", got.ByProject[1], p2)
 	}
 
 	if len(got.ByTag) != 2 {
 		t.Fatalf("by_tag = %+v, want 2 entries", got.ByTag)
 	}
-	if got.ByTag[0].ID != g1 || got.ByTag[0].Name != "urgent" ||
+	if got.ByTag[0].TagID != g1 || got.ByTag[0].Name != "urgent" ||
 		got.ByTag[0].Completed != 1 || got.ByTag[0].Open != 1 {
-		t.Errorf("by_tag[0] = %+v, want {id:%d urgent 1/1}", got.ByTag[0], g1)
+		t.Errorf("by_tag[0] = %+v, want {tag_id:%d urgent 1/1}", got.ByTag[0], g1)
 	}
-	if got.ByTag[1].ID != g2 || got.ByTag[1].Name != "home" ||
+	if got.ByTag[1].TagID != g2 || got.ByTag[1].Name != "home" ||
 		got.ByTag[1].Completed != 1 || got.ByTag[1].Open != 1 {
-		t.Errorf("by_tag[1] = %+v, want {id:%d home 1/1}", got.ByTag[1], g2)
+		t.Errorf("by_tag[1] = %+v, want {tag_id:%d home 1/1}", got.ByTag[1], g2)
 	}
 }
 

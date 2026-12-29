@@ -91,10 +91,10 @@ func TestStatsHTTP_DefaultRangeAndGroupBy(t *testing.T) {
 	if len(ts.CompletionByDay) != 1 || ts.CompletionByDay[0].Date != todayStr || ts.CompletionByDay[0].Count != 1 {
 		t.Errorf("completion_by_day = %+v, want [{%s 1}]", ts.CompletionByDay, todayStr)
 	}
-	if len(ts.ByProject) != 1 || ts.ByProject[0].ID != pID || ts.ByProject[0].Completed != 1 || ts.ByProject[0].Open != 0 {
+	if len(ts.ByProject) != 1 || ts.ByProject[0].ProjectID != pID || ts.ByProject[0].Completed != 1 || ts.ByProject[0].Open != 0 {
 		t.Errorf("by_project = %+v, want pID=%d completed=1 open=0", ts.ByProject, pID)
 	}
-	if len(ts.ByTag) != 1 || ts.ByTag[0].ID != tagID || ts.ByTag[0].Completed != 1 || ts.ByTag[0].Open != 0 {
+	if len(ts.ByTag) != 1 || ts.ByTag[0].TagID != tagID || ts.ByTag[0].Completed != 1 || ts.ByTag[0].Open != 0 {
 		t.Errorf("by_tag = %+v, want tagID=%d completed=1 open=0", ts.ByTag, tagID)
 	}
 

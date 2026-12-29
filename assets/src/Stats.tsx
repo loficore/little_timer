@@ -926,7 +926,7 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
                     ) : (
                       <ul className="m-0 list-none space-y-1 p-0 text-sm">
                         {taskStats.by_project.map((item) => (
-                          <li key={item.id} className="flex items-center justify-between gap-2">
+                          <li key={item.project_id} className="flex items-center justify-between gap-2">
                             <span>{item.name}</span>
                             <span className="text-base-content/60">
                               {t("stats.completed_open", {
@@ -946,7 +946,7 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
                     ) : (
                       <ul className="m-0 list-none space-y-1 p-0 text-sm">
                         {taskStats.by_tag.map((item) => (
-                          <li key={item.id} className="flex items-center justify-between gap-2">
+                          <li key={item.tag_id} className="flex items-center justify-between gap-2">
                             <span>{item.name}</span>
                             <span className="text-base-content/60">
                               {t("stats.completed_open", {

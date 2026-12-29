@@ -1,0 +1,8 @@
+[Unit]
+Description=Little Timer HTTP server
+After=network-online.target
+[Service]
+ExecStart=/var/lofibass_ssd/code/go/little_timer/neo-src/bin/server serve --http-only --port 8081 --db-path /home/lofibass/.config/little_timer/little_timer.db --keystore file --key-file /home/lofibass/.config/little_timer/keystore.key
+Restart=on-failure
+[Install]
+WantedBy=default.target

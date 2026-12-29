@@ -10,26 +10,26 @@ Little Timer 是一个基于 Go、Gin、SQLite 和 WebView 开发的跨平台定
 - 🎨 **现代 UI**：基于 Preact + Tailwind CSS 的响应able 界面
 - 🔄 **模块化架构**：清晰的前后端分离设计
 - 📱 **移动友好**：支持触摸操作和移动端适配
-- 🤖 **AI GTD（实验）**：随手记 → LLM 拆解为可执行子任务；任务树 + 习惯 + 专注计时共用同一本地 SQLite
+- ✅ **待办管理**：任务树、项目、标签、排期、估时、依赖（`blocked_by`）、重复任务
+- 🗂️ **多视图**：待办页提供列表 / 看板 / 日历三种视图，支持筛选与搜索
+- 📥 **导入导出**：Markdown 清单与 JSON 往返
+- 📊 **统计**：任务完成情况与专注时长统计（按任务 / 项目 / 天）
+- 🔌 **MCP 接入**：无头 HTTP 服务，外部 Agent 可经 `/mcp` 或 `little-timer mcp` stdio 读写任务
 
-## AI GTD（实验功能）
+## 待办与任务管理
 
-侧边栏点击 **AI GTD** 进入随手记页面：
+- 任务支持自引用树（子任务）、项目、标签、排期、估时、手动评分与依赖（`blocked_by`）；被依赖的任务未完成时完成操作返回 409 `task_blocked`，可显式 `force` 跳过。
+- 重复任务使用 RRULE 子集（`FREQ=DAILY` / `WEEKLY;BYDAY=…` / `MONTHLY`，支持 `COUNT` / `UNTIL`），完成后自动生成下一实例。
+- 待办页提供列表 / 看板 / 日历三种视图；可按状态、项目、标签、关键字、日期筛选。
+- Markdown 导入支持 `- [ ]` 清单与缩进子任务，行内可用 `#tag`、`@project:名称`、`@due:YYYY-MM-DD`、`@est:分钟`；JSON 导出再导入往返保持结构一致。
+- 统计页展示任务完成情况与专注时长（`/api/stats/tasks`、`/api/stats/focus`）。
+- 所有修改带 `version` 乐观锁，跨端编辑冲突 → 严格 409 + 提示重拉。
 
-1. 设置 → **AI / LLM** 填写 API Key。Key 由系统密钥环托管加密后落盘。
-2. 回到 AI GTD 页面，输入一句话按 `Cmd/Ctrl+Enter`。
-3. 后台 worker 异步调用 LLM，2 秒轮询刷新；卡片显示子任务进度，可勾选完成。
+## 凭据安全
 
-支持的 provider：
+WebDAV / S3 备份凭据由**操作系统原生密钥服务**托管：Linux 走 Secret Service（D-Bus），Android 走 Keystore（优先 StrongBox 安全元件），Windows 走 DPAPI（`CryptProtectData`，绑定当前登录账户，零配置）。应用不再有主口令——保护边界是**你的操作系统登录账户**（桌面端）或**设备锁屏**（Android 端）。**不承诺硬件背书**（无 TPM 背书承诺）。
 
-- **云端** — OpenAI 兼容（默认 DeepSeek，含 OpenAI / OpenRouter / Azure OpenAI…）+ Anthropic。
-- **本地** — 走 OpenAI 兼容端点：Ollama / LM Studio / vLLM / llama.cpp server / LocalAI / llamafile 等。
-
-API Key 经系统密钥环托管加密后落本地磁盘，**不上传、不入日志**。LLM 配置与数据全部本地化。
-
-### 凭据安全
-
-API Key、WebDAV / S3 备份凭据由**操作系统原生密钥服务**托管：Linux 走 Secret Service（D-Bus），Android 走 Keystore（优先 StrongBox 安全元件），Windows 走 DPAPI（`CryptProtectData`，绑定当前登录账户，零配置）。应用不再有主口令——保护边界是**你的操作系统登录账户**（桌面端）或**设备锁屏**（Android 端）。**不承诺硬件背书**（无 TPM 背书承诺）。
+无头服务器没有系统密钥服务时，可用 `--keystore file --key-file <路径>` 把主密钥落到权限 0600 的文件里（见「无头运行与 MCP 接入」）。
 
 依赖与故障排查：
 
@@ -37,25 +37,12 @@ API Key、WebDAV / S3 备份凭据由**操作系统原生密钥服务**托管：
 - **sway / 最小化安装**可能没有。运行 `gnome-keyring-daemon --daemonize --components=secrets`，或安装 KWallet / KeePassXC。
 - 启动时检测不到密钥服务会**直接报错退出**并给出上述命令，而不是静默降级——带着不可解的凭据启动只会让人误以为凭据还在。
 - **Windows（DPAPI）** 无需任何服务或守护进程，登录即用。DPAPI blob **无法跨账户/跨机使用**：换了 Windows 账户或搬了机器后既有凭据必然解不开（这是平台特性而非缺陷），在设置中执行"重置凭据"后重新填写即可恢复。
-- **v1 遗留凭据文件**：落盘 envelope 的前缀是 `LTMSEKv2`，v1 文件（`LTMSECv1`）不再被读取——v1→v2 的迁移链已整体删除，v1 的主密钥派生方式不再受信任。从 v1 升级的机器上，既有 LLM API Key 与 WebDAV / S3 备份凭据一律不可用，启动日志会给出「检测到不再支持的 v1 凭据文件」告警。**这不是密钥服务故障**，装 keyring、查 KWallet 都不解决问题：唯一出路是在设置中执行一次"重置凭据"清掉旧文件，再重新填写凭据。
+- **v1 遗留凭据文件**：落盘 envelope 的前缀是 `LTMSEKv2`，v1 文件（`LTMSECv1`）不再被读取——v1→v2 的迁移链已整体删除，v1 的主密钥派生方式不再受信任。从 v1 升级的机器上，既有 WebDAV / S3 备份凭据一律不可用，启动日志会给出「检测到不再支持的 v1 凭据文件」告警。**这不是密钥服务故障**，装 keyring、查 KWallet 都不解决问题：唯一出路是在设置中执行一次"重置凭据"清掉旧文件，再重新填写凭据。
 - 篡改防护口径：对磁盘上凭据 blob 的任意单字节翻转，应用要么报错拒读、要么返回与原明文逐字节相同的结果——**凭据明文内容不可能被静默改写**；密文/MAC 尾部（blob 末 16 字节）的任意翻转必拒。
 
-## Scheduler + 智能调度
+## Scheduler
 
-- 设置 → LLM 填 API Key 后，`/aigtd` 随手记的任务会自动获得 5 维评分（重要性 / 紧迫度 / 精力 / 语境 / 依赖）
-- `/schedule` 页面跑 Scheduler：规则引擎 + LLM 评分确定性摆位
-- 所有修改带 version 乐观锁，跨端编辑冲突 → 严格 409 + 提示重拉
-- 评分依据：David Allen GTD、Eisenhower 矩阵、Loehr/Schwartz 能量管理、context switching cost 研究
-
-## Daily Sweep / GTD Review
-
-`/daily-sweep` 页面提供 GTD 经典"周回顾"的轻量化日常版：
-
-- **自动触发** — 设置 → **Daily Review** Tab 配 `enabled` + `HH:MM`(默认 08:00),到点 cron 跑一次(同日去重,手动触发不查)。
-- **手动触发** — Sidebar 入口 **Daily Review** → 顶部"立即扫一遍"。
-- **AI 提议四类 action** — `reschedule`(改排期) / `drop`(丢停滞 >30 天) / `modify_subtasks`(改/删/加子任务) / `no_op`(无事可做);子任务级 op 集 `delete` / `modify_title` / `add` / **`mark_done`**(仅对 active 子任务生效,done/archived 数据永不被 AI 改)。
-- **逐条 adopt / reject** — 采纳即落 `adoptions` 审计;**幂等** — 同一 `(ai_job_id, change_id)` 重复采纳只生效一次,DB UNIQUE 索引兜底并发竞态;版本号自增 1,跨端冲突严格 409 + 提示重拉。
-- **前瞻视图** — 显示今日(近 1 天)成功的 review 提议,前端 `useDailySweep` hook 处理 409 重试;已采纳的提议从列表移除,落到审计。回溯(昨日未完成)视图留待后续版本。
+`/schedule` 页面运行纯规则 Scheduler：按任务的手动评分（重要性 / 紧迫度 / 精力 / 语境）、习惯时段和固定工作窗口做确定性摆位。需要自动拆解或打分时，可由外部 Agent 经 MCP 读写任务（见「无头运行与 MCP 接入」）。
 
 ## 开源协议
 
@@ -90,14 +77,14 @@ CC="zig cc" CGO_ENABLED=1 go run ./cmd/server serve --http-only
 
 ```bash
 cd neo-src
-CGO_ENABLED=1 go build -o bin/server ./cmd/server
+CGO_ENABLED=1 go build -tags embed_ui -o bin/server ./cmd/server
 
 ./bin/server serve --http-only --port 8081 \
   --db-path ~/.config/little_timer/little_timer.db \
   --keystore file --key-file ~/.config/little_timer/keystore.key
 ```
 
-服务端在同一端口暴露 MCP Streamable HTTP 端点 `http://127.0.0.1:8081/mcp`，与 `/api` 共用 Bearer token 鉴权（设置中开启鉴权后，请求需带 `Authorization: Bearer <token>`）。
+服务端在同一端口暴露 MCP Streamable HTTP 端点 `http://127.0.0.1:8081/mcp`，与 `/api` 共用 Bearer token 鉴权。启用鉴权调用 `POST /api/auth/enable`（body `{"version":0}`）取回 token，之后 `/api` 与 `/mcp` 请求都需带 `Authorization: Bearer <token>`。仓库提供 systemd user unit 模板 `deploy/little-timer.service`，可按需复制到 `~/.config/systemd/user/` 并 `systemctl --user enable --now little-timer.service`。
 
 ### stdio 转发
 

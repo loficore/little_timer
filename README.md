@@ -84,6 +84,86 @@ CC="zig cc" CGO_ENABLED=1 go run ./cmd/server serve --http-only
 
 ⚠️ **当前状态**：Android 有基于 Wails 的实验性构建脚本，但仍需要本地 Android SDK、NDK 和 Gradle 环境，不代表 Android 发布版支持已经完成。可使用 `just apk` 构建调试 APK，或使用 `just apk-package` 仅执行 Gradle 打包。
 
+## 无头运行与 MCP 接入
+
+无桌面环境（Linux 服务器、容器、WSL）可以直接以 HTTP-only 模式运行后端；没有系统密钥服务时，用 `--keystore file` 把主密钥落到权限 0600 的文件里：
+
+```bash
+cd neo-src
+CGO_ENABLED=1 go build -o bin/server ./cmd/server
+
+./bin/server serve --http-only --port 8081 \
+  --db-path ~/.config/little_timer/little_timer.db \
+  --keystore file --key-file ~/.config/little_timer/keystore.key
+```
+
+服务端在同一端口暴露 MCP Streamable HTTP 端点 `http://127.0.0.1:8081/mcp`，与 `/api` 共用 Bearer token 鉴权（设置中开启鉴权后，请求需带 `Authorization: Bearer <token>`）。
+
+### stdio 转发
+
+不支持 Streamable HTTP 的客户端可以用 `mcp` 子命令启动 stdio 转发器；它只把请求转发到服务端 `/mcp`，不直接打开数据库：
+
+```bash
+./bin/server mcp --url http://127.0.0.1:8081 --token <token>
+# 或通过环境变量
+LITTLE_TIMER_URL=http://127.0.0.1:8081 LITTLE_TIMER_TOKEN=<token> ./bin/server mcp
+```
+
+`--url` 未传时读取 `LITTLE_TIMER_URL`，再回退到 `http://127.0.0.1:8080`；`--token` 未传时读取 `LITTLE_TIMER_TOKEN`。token 不会打印到输出或日志。
+
+### OpenCode
+
+`opencode.jsonc` 直接连 Streamable HTTP（推荐）：
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "little-timer": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8081/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:LITTLE_TIMER_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+或走 stdio 转发（把 `/path/to/server` 换成实际可执行文件路径）：
+
+```jsonc
+{
+  "mcp": {
+    "servers": {
+      "little-timer": {
+        "type": "local",
+        "command": ["/path/to/server", "mcp", "--url", "http://127.0.0.1:8081"],
+        "environment": { "LITTLE_TIMER_TOKEN": "{env:LITTLE_TIMER_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+### AstrBot
+
+在 `插件 → MCP` 新增服务器：
+
+- **HTTP / SSE**：服务器 URL 填 `http://127.0.0.1:8081/mcp`，认证选 **Bearer Token** 并填入 token。
+- **stdio**：选择 stdio 并导入下面的 JSON（把 `/path/to/server` 换成实际可执行文件路径）：
+
+```json
+{
+  "command": "/path/to/server",
+  "args": ["mcp", "--url", "http://127.0.0.1:8081"],
+  "env": { "LITTLE_TIMER_TOKEN": "<token>" }
+}
+```
+
+> AstrBot 的 stdio 命令白名单默认只放行 python/node/uv 等解释器。若提示命令不允许，把可执行文件加入环境变量 `ASTRBOT_MCP_STDIO_ALLOWED_COMMANDS`，或改用上面的 Streamable HTTP 方式。
+
 ## 依赖与环境要求
 
 - **Go**：使用 `neo-src/go.mod` 声明的 Go 1.25.0

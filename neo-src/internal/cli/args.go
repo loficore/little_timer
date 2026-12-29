@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"little-timer/internal/app"
+	"little-timer/internal/mcp"
 )
 
 // ServeOptions 是供主入口（cmd/server/main.go）消费的解析结果 struct。
@@ -108,6 +109,7 @@ func NewRootCmd(serveFn ServeFunc) *cobra.Command {
 	root.AddCommand(newServeCmd(opts, serveFn))
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newBackupCmd())
+	root.AddCommand(newMCPCmd(mcp.RunStdioProxy))
 
 	return root
 }

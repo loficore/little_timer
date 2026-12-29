@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -87,6 +89,41 @@ type taskUpdateIn struct {
 	RecurrenceRule   *string  `json:"recurrence_rule,omitempty" jsonschema:"recurrence rule (empty string clears)"`
 	RecurrenceCount  *int     `json:"recurrence_count,omitempty" jsonschema:"recurrence occurrence count"`
 	RecurrenceUntil  *string  `json:"recurrence_until,omitempty" jsonschema:"recurrence end date (YYYY-MM-DD)"`
+
+	// 以下字段记录 JSON 显式 null（清空语义），与"缺字段（不变）"区分。
+	// 指针字段无法区分两者，故由 UnmarshalJSON 探测原始键填充。
+	clearDueDate         bool
+	clearParentID        bool
+	clearScheduledStart  bool
+	clearScheduledEnd    bool
+	clearProjectID       bool
+	clearRecurrenceUntil bool
+}
+
+// UnmarshalJSON 区分 "缺字段 / 显式 null / 有值" 三态，与 HTTP PATCH 语义一致。
+// 字段类型保持 *T，使 go-sdk 推导出的 JSON schema 仍是可空的基础类型。
+func (in *taskUpdateIn) UnmarshalJSON(data []byte) error {
+	type alias taskUpdateIn
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*in = taskUpdateIn(a)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	isNull := func(key string) bool {
+		v, ok := raw[key]
+		return ok && bytes.Equal(bytes.TrimSpace(v), []byte("null"))
+	}
+	in.clearDueDate = isNull("due_date")
+	in.clearParentID = isNull("parent_id")
+	in.clearScheduledStart = isNull("scheduled_start")
+	in.clearScheduledEnd = isNull("scheduled_end")
+	in.clearProjectID = isNull("project_id")
+	in.clearRecurrenceUntil = isNull("recurrence_until")
+	return nil
 }
 
 type taskCompleteIn struct {
@@ -213,7 +250,7 @@ func registerTaskTools(s *sdk.Server, a *httpapp.App) {
 		id, err := ops.Create(tasks.CreateInput{
 			Title:            in.Title,
 			Notes:            in.Notes,
-			Source:           "manual",
+			Source:           "mcp",
 			ProjectID:        in.ProjectID,
 			Tags:             in.Tags,
 			DueDate:          in.DueDate,
@@ -246,24 +283,30 @@ func registerTaskTools(s *sdk.Server, a *httpapp.App) {
 		Description: "Update a task with optimistic locking (version required). Supports status, fields, tags, blockers and recurrence.",
 	}, func(ctx context.Context, req *sdk.CallToolRequest, in taskUpdateIn) (*sdk.CallToolResult, taskOut, error) {
 		patch := tasks.UpdatePatch{
-			Title:            in.Title,
-			Notes:            in.Notes,
-			DueDate:          in.DueDate,
-			Force:            in.Force,
-			ParentID:         in.ParentID,
-			ScheduledStart:   in.ScheduledStart,
-			ScheduledEnd:     in.ScheduledEnd,
-			Pinned:           in.Pinned,
-			OrderIndex:       in.OrderIndex,
-			EstimatedMinutes: in.EstimatedMinutes,
-			PriorityScore:    in.PriorityScore,
-			UrgencyScore:     in.UrgencyScore,
-			EnergyRequired:   in.EnergyRequired,
-			ContextTag:       in.ContextTag,
-			ProjectID:        in.ProjectID,
-			RecurrenceRule:   in.RecurrenceRule,
-			RecurrenceCount:  in.RecurrenceCount,
-			RecurrenceUntil:  in.RecurrenceUntil,
+			Title:                in.Title,
+			Notes:                in.Notes,
+			DueDate:              in.DueDate,
+			ClearDueDate:         in.clearDueDate,
+			Force:                in.Force,
+			ParentID:             in.ParentID,
+			ClearParentID:        in.clearParentID,
+			ScheduledStart:       in.ScheduledStart,
+			ClearScheduledStart:  in.clearScheduledStart,
+			ScheduledEnd:         in.ScheduledEnd,
+			ClearScheduledEnd:    in.clearScheduledEnd,
+			Pinned:               in.Pinned,
+			OrderIndex:           in.OrderIndex,
+			EstimatedMinutes:     in.EstimatedMinutes,
+			PriorityScore:        in.PriorityScore,
+			UrgencyScore:         in.UrgencyScore,
+			EnergyRequired:       in.EnergyRequired,
+			ContextTag:           in.ContextTag,
+			ProjectID:            in.ProjectID,
+			ClearProjectID:       in.clearProjectID,
+			RecurrenceRule:       in.RecurrenceRule,
+			RecurrenceCount:      in.RecurrenceCount,
+			RecurrenceUntil:      in.RecurrenceUntil,
+			ClearRecurrenceUntil: in.clearRecurrenceUntil,
 		}
 		if in.Status != "" && domain.IsValidTaskStatus(in.Status) {
 			st := domain.TaskStatus(in.Status)

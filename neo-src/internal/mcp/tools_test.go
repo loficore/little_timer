@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -420,6 +421,141 @@ func TestMCPTimerStateConcurrentLoad(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Fatalf("concurrent timer_state: %v", err)
+	}
+}
+
+func TestMCPTaskUpdateNullableFieldsAndSource(t *testing.T) {
+	_, session := newTestSession(t)
+
+	projectRes := callTool(t, session, "project_create", map[string]any{"name": "p"})
+	if projectRes.IsError {
+		t.Fatalf("project_create returned tool error: %+v", projectRes.Content)
+	}
+	var projectCreated struct {
+		Project struct {
+			ID int64 `json:"id"`
+		} `json:"project"`
+	}
+	decodeStructured(t, projectRes, &projectCreated)
+
+	// task_create 的 source 标记应为 mcp。
+	createRes := callTool(t, session, "task_create", map[string]any{
+		"title":            "nullable fields",
+		"due_date":         "2026-12-31",
+		"project_id":       projectCreated.Project.ID,
+		"recurrence_rule":  "FREQ=DAILY",
+		"recurrence_until": "2027-01-31",
+	})
+	if createRes.IsError {
+		t.Fatalf("task_create returned tool error: %+v", createRes.Content)
+	}
+	var created struct {
+		Task struct {
+			ID              int64   `json:"id"`
+			Version         int64   `json:"version"`
+			Source          string  `json:"source"`
+			DueDate         *string `json:"due_date"`
+			ProjectID       *int64  `json:"project_id"`
+			RecurrenceUntil *string `json:"recurrence_until"`
+		} `json:"task"`
+	}
+	decodeStructured(t, createRes, &created)
+	if created.Task.Source != "mcp" {
+		t.Fatalf("task_create source = %q, want mcp", created.Task.Source)
+	}
+	if created.Task.ID == 0 {
+		t.Fatalf("task_create returned no id")
+	}
+
+	// tools/list 的 schema 仍可正常生成且包含可空字段。
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	listed, err := session.ListTools(ctx, &sdk.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var updateSchema string
+	for _, tool := range listed.Tools {
+		if tool.Name == "task_update" {
+			b, merr := json.Marshal(tool.InputSchema)
+			if merr != nil {
+				t.Fatalf("marshal task_update schema: %v", merr)
+			}
+			updateSchema = string(b)
+		}
+	}
+	for _, field := range []string{"due_date", "project_id", "recurrence_until"} {
+		if !strings.Contains(updateSchema, `"`+field+`"`) {
+			t.Fatalf("task_update schema missing %s: %s", field, updateSchema)
+		}
+	}
+
+	// 显式 null 清空 nullable 字段。
+	nullRes := callTool(t, session, "task_update", map[string]any{
+		"id":               created.Task.ID,
+		"version":          created.Task.Version,
+		"due_date":         nil,
+		"project_id":       nil,
+		"recurrence_until": nil,
+	})
+	if nullRes.IsError {
+		t.Fatalf("task_update null returned tool error: %+v", nullRes.Content)
+	}
+	var cleared struct {
+		Task struct {
+			ID              int64   `json:"id"`
+			Version         int64   `json:"version"`
+			DueDate         *string `json:"due_date"`
+			ProjectID       *int64  `json:"project_id"`
+			RecurrenceUntil *string `json:"recurrence_until"`
+		} `json:"task"`
+	}
+	decodeStructured(t, nullRes, &cleared)
+	if cleared.Task.DueDate != nil || cleared.Task.ProjectID != nil || cleared.Task.RecurrenceUntil != nil {
+		t.Fatalf("explicit null did not clear fields: %+v", cleared.Task)
+	}
+
+	// 缺字段保持原值不变：先写回 due_date，再只更新标题。
+	setRes := callTool(t, session, "task_update", map[string]any{
+		"id":       cleared.Task.ID,
+		"version":  cleared.Task.Version,
+		"due_date": "2027-02-01",
+	})
+	if setRes.IsError {
+		t.Fatalf("task_update set due_date returned tool error: %+v", setRes.Content)
+	}
+	var setOut struct {
+		Task struct {
+			ID      int64   `json:"id"`
+			Version int64   `json:"version"`
+			DueDate *string `json:"due_date"`
+		} `json:"task"`
+	}
+	decodeStructured(t, setRes, &setOut)
+	if setOut.Task.DueDate == nil || *setOut.Task.DueDate != "2027-02-01" {
+		t.Fatalf("due_date after set = %v, want 2027-02-01", setOut.Task.DueDate)
+	}
+
+	omitRes := callTool(t, session, "task_update", map[string]any{
+		"id":      setOut.Task.ID,
+		"version": setOut.Task.Version,
+		"title":   "renamed",
+	})
+	if omitRes.IsError {
+		t.Fatalf("task_update omitted fields returned tool error: %+v", omitRes.Content)
+	}
+	var omitted struct {
+		Task struct {
+			Title   string  `json:"title"`
+			DueDate *string `json:"due_date"`
+		} `json:"task"`
+	}
+	decodeStructured(t, omitRes, &omitted)
+	if omitted.Task.Title != "renamed" {
+		t.Fatalf("title = %q, want renamed", omitted.Task.Title)
+	}
+	if omitted.Task.DueDate == nil || *omitted.Task.DueDate != "2027-02-01" {
+		t.Fatalf("omitted due_date changed to %v, want 2027-02-01", omitted.Task.DueDate)
 	}
 }
 

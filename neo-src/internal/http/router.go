@@ -12,12 +12,15 @@ package http
 
 import (
 	"io/fs"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"little-timer/internal/http/app"
 	"little-timer/internal/http/handlers"
 	"little-timer/internal/http/middleware"
+	"little-timer/internal/mcp"
 )
 
 // NewRouter 创建并注册全部 HTTP 路由的 Gin 引擎。
@@ -63,6 +66,13 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	//  - 当前实现是 process-wide 单点风险:把所有 mutation 锁在一个闸门
 	//    后,version 解析失败全 400。后续如需豁免单端点,通过白名单显式
 	//    标记而非反注册中间件。
+	// MCP Streamable HTTP 端点：与 /api 共用 Bearer token 鉴权，不走
+	// ConflictGuard（工具入参自行携带 version）。
+	mcpSrv := mcp.NewServer(a)
+	r.Any("/mcp", middleware.Auth(a), gin.WrapH(sdk.NewStreamableHTTPHandler(
+		func(*http.Request) *sdk.Server { return mcpSrv }, nil,
+	)))
+
 	api := r.Group("/api")
 	api.Use(middleware.RequireVersionForMutation())
 

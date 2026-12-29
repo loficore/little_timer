@@ -7,14 +7,18 @@
 //	{"version":1,"key":"<base64 编码的 32 字节 master key>"}
 //
 // 安全约定:
-//   - key 文件先写临时文件再 rename 落盘,权限 0600;父目录缺失时以 0700 创建。
-//   - 读取时校验:必须是普通文件(符号链接一律拒绝)、属主为当前用户、
-//     mode&0077 == 0、version == 1、base64 解码后长度必须为 32 字节。
+//   - key 文件先写唯一命名的临时文件,回读校验通过后再 rename 落盘,
+//     权限 0600;父目录缺失时以 0700 创建。
+//   - 读取时校验:必须是普通文件(符号链接一律拒绝)、version == 1、
+//     base64 解码后长度必须为 32 字节。
+//   - 权限位(mode&0077 == 0)与属主校验只在 POSIX 平台生效:windows 的
+//     FileInfo.Perm() 只反映只读属性、属主是 SID,两项在那边由 ACL 负责
+//     (见 keystore_file_plat_windows.go)。
 //   - 校验不过一律报错,绝不静默重建 key —— 重建会让既有密文永久解不开。
 //   - 密文布局与其他后端一致:nonce(12)||ct||tag(16),AES-256-GCM。
 //
-// 本文件不带 build tag,跨平台可编译;属主校验依赖运行时能否取到当前
-// 用户的 uid,取不到时跳过该项(权限位校验始终生效)。
+// 本文件不带 build tag,跨平台可编译;平台差异由 keystore_file_plat_*.go
+// 两个小文件用 build tag 表达。
 //
 // master key 仅在调用栈内存中短暂存在;本包无任何日志输出,key 不落日志。
 
@@ -49,9 +53,16 @@ const (
 	fileKeyDirMode os.FileMode = 0o700
 )
 
-// fileKeystore 是文件后端的 Keystore 实现。不可变,所有方法并发安全。
+// fileKeystore 是文件后端的 Keystore 实现。除创建时的串行锁外不可变,
+// 所有方法并发安全。
 type fileKeystore struct {
 	path string
+
+	// mu 串行化同进程内的创建流程:两个 goroutine 同时首次 EnsureMasterKey
+	// 时,只有一个真正落盘,另一个看到已存在的合法 key 后直接返回。
+	// 临时文件名已唯一化(即便跨进程也不会互相删改),这把锁进一步保证
+	// "同一个 key 只发布一次"。
+	mu sync.Mutex
 }
 
 // NewFileKeystore 返回以 path 为 master key 文件路径的后端。
@@ -103,6 +114,11 @@ func (f *fileKeystore) Available() error {
 // 32 字节随机 key 落盘。已存在但不合法(权限过宽/属主不对/格式不符)时
 // 直接报错,不覆盖既有文件。
 func (f *fileKeystore) EnsureMasterKey() error {
+	// 同进程内串行化:并发首次创建时只有一个走创建流程,其余看到已存在的
+	// 合法 key 后 no-op,不会互相覆盖。
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	_, err := f.masterKey()
 	switch {
 	case err == nil:
@@ -221,7 +237,13 @@ func (f *fileKeystore) readKeyFile() ([]byte, error) {
 	return data, nil
 }
 
-// createMasterKey 生成 32 字节随机 key,经临时文件 + rename 落盘。
+// createMasterKey 生成 32 字节随机 key,经唯一临时文件 + rename 落盘。
+//
+// 临时文件名由 os.CreateTemp 随机生成(与正式文件同目录 → 同文件系统,
+// rename 为原子替换):并发创建时各自的临时文件互不相干,不会出现
+// "A 删掉 B 的临时文件、A 把 B 写了一半的文件改名成正式 key" 的窗口。
+// rename 前会回读临时文件做一次完整解析校验,确保发布的永远是完整合法
+// 的 key 文件 —— 损坏的 key 无法自动重建,发布半成品等于永久锁死。
 func (f *fileKeystore) createMasterKey() error {
 	if err := f.checkPath(); err != nil {
 		return err
@@ -234,15 +256,18 @@ func (f *fileKeystore) createMasterKey() error {
 	if err != nil {
 		return fileErrUnavailable("序列化 master key 失败: %v", err)
 	}
-
-	tmp := f.path + ".tmp"
-	// 清掉上次进程崩溃留下的半成品临时文件(O_EXCL 需要它不存在)。
-	_ = os.Remove(tmp)
-	fh, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileKeyMode)
-	if err != nil {
-		return fileErrUnavailable("创建 master key 临时文件失败: %s(%v)", tmp, err)
+	// 写盘前先自校验序列化结果,避免把格式错误的内容写出去。
+	if _, err := decodeKeyFile(data); err != nil {
+		return fileErrUnavailable("生成的 master key 文件自校验失败: %v", err)
 	}
-	// umask 可能收掉新建文件的权限位,显式 chmod 固定为 0600。
+
+	// 唯一临时名;不做预删 —— 预删会误删别的进程正在写的临时文件。
+	fh, err := os.CreateTemp(dir, ".little-timer-keystore-*.tmp")
+	if err != nil {
+		return fileErrUnavailable("创建 master key 临时文件失败: %s(%v)", dir, err)
+	}
+	tmp := fh.Name()
+	// CreateTemp 已用 0600 创建;umask 可能收掉属主位,显式 chmod 固定。
 	if err := fh.Chmod(fileKeyMode); err != nil {
 		fh.Close()
 		os.Remove(tmp)
@@ -262,9 +287,39 @@ func (f *fileKeystore) createMasterKey() error {
 		os.Remove(tmp)
 		return fileErrUnavailable("关闭 master key 文件失败: %s(%v)", tmp, err)
 	}
+	// 发布前回读校验:rename 只能保证原子替换,不能保证源文件已完整。
+	if err := verifyKeyFileContent(tmp); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	// 发布前再确认一次:若并发的另一个实例/进程已经发布了 key,就直接采用
+	// 它,不要把自己的 key 盖上去 —— 盖上去会让对方已经加密的数据解不开。
+	if _, err := os.Lstat(f.path); err == nil {
+		os.Remove(tmp)
+		if _, err := f.masterKey(); err != nil {
+			return err
+		}
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		os.Remove(tmp)
+		return fileErrUnavailable("无法访问 master key 文件: %s(%v)", f.path, err)
+	}
 	if err := os.Rename(tmp, f.path); err != nil {
 		os.Remove(tmp)
 		return fileErrUnavailable("落盘 master key 文件失败: %s(%v)", f.path, err)
+	}
+	return nil
+}
+
+// verifyKeyFileContent 回读文件并按 master key 文件格式校验,确认内容
+// 完整合法后才允许发布为正式 key。
+func verifyKeyFileContent(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fileErrUnavailable("回读 master key 临时文件失败: %s(%v)", path, err)
+	}
+	if _, err := decodeKeyFile(data); err != nil {
+		return fileErrUnavailable("master key 临时文件内容校验失败: %s(%v)", path, err)
 	}
 	return nil
 }
@@ -306,18 +361,26 @@ func decodeKeyFile(data []byte) ([]byte, error) {
 	return key, nil
 }
 
-// checkKeyFile 校验 master key 文件属性:必须是普通文件、权限不含
-// group/other 位、属主为当前用户(取不到 uid 的平台跳过属主校验)。
+// checkKeyFile 校验 master key 文件属性:必须是普通文件;在权限位语义成立
+// 的平台(POSIX)再校验 mode&0077 == 0 与属主为当前用户。
+//
+// windows 上跳过权限位与属主校验:FileInfo.Perm() 只反映只读属性、属主是
+// SID,两项判据都不成立(访问控制由 ACL 负责)。取不到当前用户 uid 的
+// 环境同样跳过属主校验,但权限位校验始终生效。
 func checkKeyFile(info os.FileInfo) error {
 	if !info.Mode().IsRegular() {
 		return fileErrUnavailable("master key 必须是普通文件")
 	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return fileErrUnavailable("master key 文件权限过宽(%#o),应收紧为 0600", perm)
+	if filePermSemanticsSupported() {
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			return fileErrUnavailable("master key 文件权限过宽(%#o),应收紧为 0600", perm)
+		}
 	}
-	if uid, ok := fileOwnerUID(info); ok {
-		if cur, ok := currentUID(); ok && uid != cur {
-			return fileErrUnavailable("master key 文件属主不是当前用户")
+	if fileOwnerSemanticsSupported() {
+		if uid, ok := fileOwnerUID(info); ok {
+			if cur, ok := currentUID(); ok && uid != cur {
+				return fileErrUnavailable("master key 文件属主不是当前用户")
+			}
 		}
 	}
 	return nil

@@ -1,10 +1,13 @@
 // keystore_file_test.go —— 文件 keystore 后端的行为测试。
 //
 // 覆盖 master key 文件的落盘(权限 0600、父目录 0700)、Ensure 幂等、
-// 密文往返与篡改检测,以及三类拒绝路径:权限过宽、格式不符、符号链接。
+// 密文往返与篡改检测,以及各类拒绝路径:权限过宽、格式不符、符号链接、
+// 路径是目录、父目录不可用、文件属主不符、并发首次创建。
 // 另有缺失 key(ErrNotFound)与删除后重建的用例。
 //
 // 纯本地逻辑,不依赖 D-Bus / 任何外部 daemon;用 t.TempDir() 隔离。
+// 权限位 / 属主相关断言按平台能力跳过(见 keystore_file_plat_*.go),
+// 保证同一份测试在 windows 上语义自洽。
 
 package keystore
 
@@ -14,6 +17,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"sync"
 	"testing"
 )
 
@@ -63,7 +69,9 @@ func TestFileKeystore_EnsureMasterKeyCreates0600File(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	// windows 的 Perm() 只反映只读属性(通常 0666),不是 POSIX 权限位,
+	// 那边不做 0600 断言(访问控制由 ACL 负责)。
+	if filePermSemanticsSupported() && st.Mode().Perm() != 0o600 {
 		t.Fatalf("perm=%o want 600", st.Mode().Perm())
 	}
 	has, err := k.HasMasterKey()
@@ -74,7 +82,7 @@ func TestFileKeystore_EnsureMasterKeyCreates0600File(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if di.Mode().Perm() != 0o700 {
+	if filePermSemanticsSupported() && di.Mode().Perm() != 0o700 {
 		t.Fatalf("父目录 perm=%o want 700", di.Mode().Perm())
 	}
 }
@@ -133,7 +141,12 @@ func TestFileKeystore_SealRoundTripAndTamper(t *testing.T) {
 // TestFileKeystore_RejectsPermissiveFile 断言 group/other 可读的 key 文件
 // 被拒绝(Available / EnsureMasterKey 均返回 ErrUnavailable),且不得被
 // 静默重建。
+//
+// windows 上权限位语义不成立(Perm() 只反映只读属性),该判据不适用,跳过。
 func TestFileKeystore_RejectsPermissiveFile(t *testing.T) {
+	if !filePermSemanticsSupported() {
+		t.Skipf("当前平台(%s)不支持 POSIX 权限位判据,跳过", runtime.GOOS)
+	}
 	path := filepath.Join(t.TempDir(), "keystore.key")
 	content := validKeyContent()
 	writeKeyFile(t, path, 0o644, content)
@@ -281,5 +294,185 @@ func TestFileKeystore_DeleteMasterKey(t *testing.T) {
 	}
 	if bytes.Equal(first, second) {
 		t.Fatalf("重新 EnsureMasterKey 后 key 未变化")
+	}
+}
+
+// TestFileKeystore_RejectsDirectoryPath 断言 key 文件路径是一个目录时
+// 被拒绝(必须是普通文件):Available / EnsureMasterKey / HasMasterKey 都要
+// 报错,且不得把目录当成"key 缺失"去覆盖。
+func TestFileKeystore_RejectsDirectoryPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "keystore.key")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	k := NewFileKeystore(dir)
+
+	if err := k.Available(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Available() err = %v, want errors.Is(ErrUnavailable)", err)
+	}
+	if err := k.EnsureMasterKey(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("EnsureMasterKey() err = %v, want errors.Is(ErrUnavailable)", err)
+	}
+	has, err := k.HasMasterKey()
+	if has {
+		t.Fatalf("HasMasterKey() = true, want false")
+	}
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("HasMasterKey() err = %v, want errors.Is(ErrUnavailable)", err)
+	}
+	// 目录还在:没有被当成缺失 key 重建掉。
+	st, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.IsDir() {
+		t.Fatalf("key 路径不是目录了(被重建成了文件)")
+	}
+}
+
+// TestFileKeystore_AvailableRejectsUnwritableDir 断言 master key 的父目录
+// 不可写时 Available() 报错(而不是等到 EnsureMasterKey 才失败)。
+func TestFileKeystore_AvailableRejectsUnwritableDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 会绕过目录写权限,跳过")
+	}
+	dir := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	k := NewFileKeystore(filepath.Join(dir, "keystore.key"))
+	if err := k.Available(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Available() err = %v, want errors.Is(ErrUnavailable)", err)
+	}
+}
+
+// TestFileKeystore_AvailableRejectsMissingParent 断言 master key 的父目录
+// 不存在且无法创建时 Available() 报错。
+func TestFileKeystore_AvailableRejectsMissingParent(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-dir", "deeper")
+	k := NewFileKeystore(filepath.Join(missing, "keystore.key"))
+	if err := k.Available(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Available() err = %v, want errors.Is(ErrUnavailable)", err)
+	}
+}
+
+// TestFileKeystore_RejectsForeignOwner 断言 key 文件属主不是当前用户时
+// 被拒绝。做法是覆写 currentUID 模拟"属主是别人"。
+//
+// windows 上属主是 SID、无法与数值 uid 比较,属主校验不生效,跳过。
+func TestFileKeystore_RejectsForeignOwner(t *testing.T) {
+	if !fileOwnerSemanticsSupported() {
+		t.Skipf("当前平台(%s)不支持属主比较,跳过", runtime.GOOS)
+	}
+	path := filepath.Join(t.TempDir(), "keystore.key")
+	writeKeyFile(t, path, 0o600, validKeyContent())
+
+	orig := currentUID
+	currentUID = func() (uint32, bool) { return 0xfffffff0, true }
+	t.Cleanup(func() { currentUID = orig })
+
+	k := NewFileKeystore(path)
+	if err := k.Available(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Available() err = %v, want errors.Is(ErrUnavailable)", err)
+	}
+	if err := k.EnsureMasterKey(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("EnsureMasterKey() err = %v, want errors.Is(ErrUnavailable)", err)
+	}
+	// 属主不对的文件不得被静默重建。
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, validKeyContent()) {
+		t.Fatalf("属主不符的 key 文件内容被改写")
+	}
+}
+
+// TestFileKeystore_ConcurrentEnsureMasterKey 断言并发首次创建不会落盘
+// 半成品:多个 goroutine(各自独立实例,模拟多个进程)同时 EnsureMasterKey,
+// 之后 key 文件必须完整可解析,且目录里不留临时文件残留。
+func TestFileKeystore_ConcurrentEnsureMasterKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "keystore.key")
+
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make([]error, workers)
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			// 每个 goroutine 用独立实例:不共享实例内的串行锁,等于模拟
+			// 多个进程同时首次创建。
+			k := NewFileKeystore(path)
+			<-start
+			errs[i] = k.EnsureMasterKey()
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("goroutine %d EnsureMasterKey err = %v, want nil", i, err)
+		}
+	}
+	// 落盘的 key 必须完整可解析(不能是半写 JSON)。
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeKeyFile(data); err != nil {
+		t.Fatalf("并发创建后 key 文件不可解析: %v", err)
+	}
+	// 目录里不应残留临时文件。
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	if len(names) != 1 || names[0] != filepath.Base(path) {
+		t.Fatalf("目录内容 = %v, want 仅 [%s]", names, filepath.Base(path))
+	}
+	// 并发创建后 Seal/Unseal 仍可用。
+	k := NewFileKeystore(path)
+	blob, err := k.Seal([]byte("secret"))
+	if err != nil {
+		t.Fatalf("Seal err = %v, want nil", err)
+	}
+	got, err := k.Unseal(blob)
+	if err != nil {
+		t.Fatalf("Unseal err = %v, want nil", err)
+	}
+	if !bytes.Equal(got, []byte("secret")) {
+		t.Fatalf("Unseal = %q, want %q", got, "secret")
+	}
+}
+
+// TestFileKeystore_PlatformSemantics 断言权限位/属主判据的平台开关与
+// runtime.GOOS 一致 —— windows 上必须关闭,否则本后端自己创建的文件会被
+// 判成"权限过宽"。
+func TestFileKeystore_PlatformSemantics(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		if filePermSemanticsSupported() {
+			t.Fatalf("windows 上不应启用 POSIX 权限位判据")
+		}
+		if fileOwnerSemanticsSupported() {
+			t.Fatalf("windows 上不应启用属主比较")
+		}
+		return
+	}
+	if !filePermSemanticsSupported() {
+		t.Fatalf("%s 上应启用 POSIX 权限位判据", runtime.GOOS)
+	}
+	if !fileOwnerSemanticsSupported() {
+		t.Fatalf("%s 上应启用属主比较", runtime.GOOS)
 	}
 }

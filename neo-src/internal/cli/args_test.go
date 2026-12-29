@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"runtime"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 // TestDefaultsLinux 确认 Linux/BSD/macOS 默认是 http-only。
@@ -154,6 +156,54 @@ func TestServeFlags_KeystoreDefaults(t *testing.T) {
 	}
 	if got.KeyFile != "" {
 		t.Errorf("KeyFile = %q, want empty", got.KeyFile)
+	}
+}
+
+// TestServeFlags_Host 确认 --host 原样解析进 ServeOptions，且默认绑回环。
+//
+// 任务库是本机私人数据：默认绑 0.0.0.0 会把它暴露到局域网与 VPN，
+// 所以默认值必须是 127.0.0.1。
+func TestServeFlags_Host(t *testing.T) {
+	newRoot := func(got **ServeOptions) *cobra.Command {
+		return NewRootCmd(func(opts *ServeOptions) error {
+			*got = opts
+			return nil
+		})
+	}
+
+	// 默认值：只绑回环。
+	var got *ServeOptions
+	root := newRoot(&got)
+	root.SetArgs([]string{"--http-only"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got == nil {
+		t.Fatal("callback never invoked")
+	}
+	if got.Host != DefaultHost {
+		t.Errorf("Host = %q, want %q", got.Host, DefaultHost)
+	}
+	if got.Host == "0.0.0.0" || got.Host == "" {
+		t.Errorf("Host = %q, 不应默认监听所有网卡", got.Host)
+	}
+
+	// 显式传参：原样生效。
+	got = nil
+	root = newRoot(&got)
+	root.SetArgs([]string{"--http-only", "--host", "0.0.0.0"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got == nil {
+		t.Fatal("callback never invoked")
+	}
+	if got.Host != "0.0.0.0" {
+		t.Errorf("Host = %q, want %q", got.Host, "0.0.0.0")
 	}
 }
 

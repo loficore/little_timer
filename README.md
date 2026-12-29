@@ -79,10 +79,12 @@ CC="zig cc" CGO_ENABLED=1 go run ./cmd/server serve --http-only
 cd neo-src
 CGO_ENABLED=1 go build -tags embed_ui -o bin/server ./cmd/server
 
-./bin/server serve --http-only --port 8081 \
+./bin/server serve --http-only --host 127.0.0.1 --port 8081 \
   --db-path ~/.config/little_timer/little_timer.db \
   --keystore file --key-file ~/.config/little_timer/keystore.key
 ```
+
+`--host` 决定监听地址，默认 `127.0.0.1`（只绑回环）。任务库是本机私人数据，绑到 `0.0.0.0` 会把它暴露到局域网与 VPN 网段；确需对外暴露时显式传 `--host 0.0.0.0`。`--cors-origin` 默认 `*`，服务端与前端同源部署时建议收紧成具体 origin（如 `http://127.0.0.1:8081`），避免任意网页通过浏览器读取本地任务数据。
 
 服务端在同一端口暴露 MCP Streamable HTTP 端点 `http://127.0.0.1:8081/mcp`，与 `/api` 共用 Bearer token 鉴权。启用鉴权调用 `POST /api/auth/enable`（body `{"version":0}`）取回 token，之后 `/api` 与 `/mcp` 请求都需带 `Authorization: Bearer <token>`。仓库提供 systemd user unit 模板 `deploy/little-timer.service`，可按需复制到 `~/.config/systemd/user/` 并 `systemctl --user enable --now little-timer.service`。
 

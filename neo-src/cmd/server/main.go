@@ -33,10 +33,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -97,14 +99,14 @@ func runServer(opts *cli.ServeOptions) error {
 
 	router := httpx.NewRouterWithUI(app, opts.CORSOrigin, embeddedUIFS())
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", opts.Port),
+		Addr:              net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port)),
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	serverErr := make(chan error, 1)
 	go func() {
-		fmt.Fprintf(os.Stdout, "HTTP server listening on :%d (db=%s, cors-origin=%s)\n", opts.Port, opts.DBPath, opts.CORSOrigin)
+		fmt.Fprintf(os.Stdout, "HTTP server listening on %s (db=%s, cors-origin=%s)\n", srv.Addr, opts.DBPath, opts.CORSOrigin)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}

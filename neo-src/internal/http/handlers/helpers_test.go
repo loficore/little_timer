@@ -95,5 +95,19 @@ func currentVersionForPath(method, path string) string {
 		}
 		return strconv.FormatInt(v, 10)
 	}
+	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "tags" {
+		if testRouterApp == nil || testRouterApp.SQLite == nil {
+			return "0"
+		}
+		id, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil {
+			return "0"
+		}
+		v, err := testRouterApp.SQLite.Tasks().GetTagVersion(id)
+		if err != nil {
+			return "0"
+		}
+		return strconv.FormatInt(v, 10)
+	}
 	return "0"
 }

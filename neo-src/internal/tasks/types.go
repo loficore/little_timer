@@ -44,6 +44,10 @@ var (
 	ErrProjectNameRequired = &Error{Code: "invalid_project", Message: "project name required"}
 	// ErrProjectNameTaken 表示项目名与已有项目重名。
 	ErrProjectNameTaken = &Error{Code: "project_name_taken", Message: "project name taken"}
+	// ErrTagNameRequired 表示标签名为空或超长。
+	ErrTagNameRequired = &Error{Code: "invalid_tag", Message: "tag name required"}
+	// ErrTagNameTaken 表示标签名与已有标签重名（大小写不敏感）。
+	ErrTagNameTaken = &Error{Code: "tag_name_taken", Message: "tag name taken"}
 )
 
 // Store 是本包依赖的持久化能力集合。storage.TaskStore 直接满足它。
@@ -63,6 +67,14 @@ type Store interface {
 	ListProjects(includeArchived bool) ([]domain.Project, error)
 	UpdateProject(id int64, fields storage.ProjectUpdateFields, version int64) error
 	DeleteProject(id, version int64) error
+	ListTags() ([]domain.Tag, error)
+	CreateTag(name, color string) (int64, error)
+	GetTag(id int64) (*domain.Tag, error)
+	DeleteTag(id, version int64) error
+	EnsureTagNames(names []string) ([]int64, error)
+	SetTaskTags(taskID int64, names []string) error
+	GetTaskTags(taskID int64) ([]domain.Tag, error)
+	ListTaskTagsBatch(taskIDs []int64) (map[int64][]domain.Tag, error)
 }
 
 // UpdatePatch 是 PATCH /api/tasks/:id 的用例级入参。

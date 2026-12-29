@@ -332,7 +332,13 @@ func TestFileKeystore_RejectsDirectoryPath(t *testing.T) {
 
 // TestFileKeystore_AvailableRejectsUnwritableDir 断言 master key 的父目录
 // 不可写时 Available() 报错(而不是等到 EnsureMasterKey 才失败)。
+//
+// 依赖 POSIX 权限位:windows 上 os.Mkdir 忽略权限位(os.Geteuid() 返回 -1,
+// 连 root 跳过也匹配不到),目录仍可写,判据不成立 —— 按平台能力跳过。
 func TestFileKeystore_AvailableRejectsUnwritableDir(t *testing.T) {
+	if !filePermSemanticsSupported() {
+		t.Skipf("当前平台(%s)不支持 POSIX 权限位判据(目录 chmod 不生效),跳过", runtime.GOOS)
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root 会绕过目录写权限,跳过")
 	}

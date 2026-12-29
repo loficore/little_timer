@@ -306,6 +306,15 @@ func (f *fileKeystore) createMasterKey() error {
 	}
 	if err := os.Rename(tmp, f.path); err != nil {
 		os.Remove(tmp)
+		// 并发实例抢先发布了 key,或 Windows 上目标被短暂占用导致 rename
+		// 失败(Go 的 os.Open 在 Windows 上不带 FILE_SHARE_DELETE,替换已打开
+		// 的目标会报共享冲突):只要目标已存在且合法,就算成功 —— 与 POSIX
+		// 上「rename 覆盖已存在目标」的效果一致。
+		if _, statErr := os.Lstat(f.path); statErr == nil {
+			if _, keyErr := f.masterKey(); keyErr == nil {
+				return nil
+			}
+		}
 		return fileErrUnavailable("落盘 master key 文件失败: %s(%v)", f.path, err)
 	}
 	return nil

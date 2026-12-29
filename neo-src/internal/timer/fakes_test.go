@@ -29,6 +29,7 @@ type fakeStore struct {
 
 type createCall struct {
 	habitID  *int64
+	taskID   *int64
 	mode     string
 	work     int64
 	rest     int64
@@ -79,13 +80,14 @@ func (s *fakeStore) GetTimerSessionByID(sessionID int64) (storage.TimerSessionRo
 	return row, nil
 }
 
-func (s *fakeStore) CreateTimerSession(habitID *int64, mode string, workDuration, restDuration, loopCount int64) (int64, error) {
+func (s *fakeStore) CreateTimerSession(habitID *int64, taskID *int64, mode string, workDuration, restDuration, loopCount int64) (int64, error) {
 	id := s.nextID
 	s.nextID++
 	now := time.Now().Unix()
 	row := storage.TimerSessionRow{
 		ID:               id,
 		HabitID:          habitID,
+		TaskID:           taskID,
 		Mode:             mode,
 		StartedAt:        now,
 		UpdatedAt:        now,
@@ -97,7 +99,7 @@ func (s *fakeStore) CreateTimerSession(habitID *int64, mode string, workDuration
 	}
 	s.rows[id] = row
 	s.created = append(s.created, createCall{
-		habitID: habitID, mode: mode, work: workDuration,
+		habitID: habitID, taskID: taskID, mode: mode, work: workDuration,
 		rest: restDuration, loop: loopCount, returnID: id,
 	})
 	return id, nil

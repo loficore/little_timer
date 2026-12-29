@@ -98,24 +98,35 @@ func TimerProgress(c *gin.Context) {
 // startRequest 是 `POST /api/start` 的 JSON 请求体。所有字段均可选。
 type startRequest struct {
 	HabitID      *int64 `json:"habit_id,omitempty"`
+	TaskID       *int64 `json:"task_id,omitempty"`
 	Mode         string `json:"mode,omitempty"`
 	WorkDuration int64  `json:"work_duration,omitempty"`
 	RestDuration int64  `json:"rest_duration,omitempty"`
 	LoopCount    int64  `json:"loop_count,omitempty"`
 }
 
-// handleStart。Body: {habit_id?, mode?, work_duration?, rest_duration?, loop_count?}。
+// handleStart。Body: {habit_id?, task_id?, mode?, work_duration?, rest_duration?, loop_count?}。
 func TimerStart(c *gin.Context) {
 	a := appFromCtx(c)
 
 	var req startRequest
 	_ = c.ShouldBindJSON(&req) // body 可选——默认值由 timer.Operations 负责。
 
+	// task_id 显式校验：不存在时返回 400（FK 约束也要求任务存在），
+	// 避免把用户输入错误报成 500。
+	if req.TaskID != nil {
+		if _, _, err := a.SQLite.Tasks().GetTask(*req.TaskID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Task not found"})
+			return
+		}
+	}
+
 	a.Lock()
 	defer a.Unlock()
 
 	res, err := a.Timer.Start(timer.StartInput{
 		HabitID:      req.HabitID,
+		TaskID:       req.TaskID,
 		Mode:         req.Mode,
 		WorkDuration: req.WorkDuration,
 		RestDuration: req.RestDuration,

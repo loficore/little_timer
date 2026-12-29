@@ -16,6 +16,7 @@ const (
 // StartInput 是 Start 的参数——两个 adapter 的请求体都映射到这里。
 type StartInput struct {
 	HabitID      *int64
+	TaskID       *int64
 	Mode         string
 	WorkDuration int64
 	RestDuration int64
@@ -111,7 +112,7 @@ func (o *Operations) Start(in StartInput) (StartResult, error) {
 		o.convergeStale()
 	}
 
-	id, err := o.rt.TimerStore().CreateTimerSession(in.HabitID, mode, work, in.RestDuration, in.LoopCount)
+	id, err := o.rt.TimerStore().CreateTimerSession(in.HabitID, in.TaskID, mode, work, in.RestDuration, in.LoopCount)
 	if err != nil {
 		log.Error("timer.session.create failed", "habit_id", in.HabitID, "mode", mode, "error", err.Error())
 		return StartResult{}, err

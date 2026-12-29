@@ -17,7 +17,7 @@ import (
 // 让 *storage.TimerSessionCrud 直接满足接口、测试可替换为内存实现。
 type Store interface {
 	GetTimerSessionByID(sessionID int64) (storage.TimerSessionRow, error)
-	CreateTimerSession(habitID *int64, mode string, workDuration, restDuration, loopCount int64) (int64, error)
+	CreateTimerSession(habitID *int64, taskID *int64, mode string, workDuration, restDuration, loopCount int64) (int64, error)
 	UpdateTimerSession(
 		sessionID int64,
 		elapsedSeconds int64,

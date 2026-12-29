@@ -476,7 +476,7 @@ func TestTimerSessionCRUD(t *testing.T) {
 	habitID, _ := m.Habits().Create(setID, "Coding", 1500, "#fff")
 
 	hid := habitID
-	sessionID, err := m.Timers().CreateTimerSession(&hid, "countdown", 1500, 300, 4)
+	sessionID, err := m.Timers().CreateTimerSession(&hid, nil, "countdown", 1500, 300, 4)
 	if err != nil {
 		t.Fatalf("CreateTimerSession: %v", err)
 	}
@@ -547,6 +547,73 @@ func TestTimerSessionCRUD(t *testing.T) {
 	}
 	if _, err := m.Timers().GetActiveTimerSession(); err != ErrHabitNotFound {
 		t.Errorf("GetActiveTimerSession after finish: got %v, want ErrHabitNotFound", err)
+	}
+}
+
+func TestTimerSessionTaskAssociation(t *testing.T) {
+	m := openTempSqlite(t)
+
+	taskID, err := m.Tasks().CreateTask("Associate me", "manual")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	s1, err := m.Timers().CreateTimerSession(nil, &taskID, "stopwatch", 600, 0, 0)
+	if err != nil {
+		t.Fatalf("CreateTimerSession task1: %v", err)
+	}
+	s2, err := m.Timers().CreateTimerSession(nil, &taskID, "stopwatch", 900, 0, 0)
+	if err != nil {
+		t.Fatalf("CreateTimerSession task2: %v", err)
+	}
+	otherTask, err := m.Tasks().CreateTask("Other", "manual")
+	if err != nil {
+		t.Fatalf("CreateTask other: %v", err)
+	}
+	if _, err := m.Timers().CreateTimerSession(nil, &otherTask, "stopwatch", 300, 0, 0); err != nil {
+		t.Fatalf("CreateTimerSession other: %v", err)
+	}
+	if _, err := m.Timers().CreateTimerSession(nil, nil, "stopwatch", 120, 0, 0); err != nil {
+		t.Fatalf("CreateTimerSession unassociated: %v", err)
+	}
+
+	got, err := m.Timers().GetTimerSessionByID(s1)
+	if err != nil {
+		t.Fatalf("GetTimerSessionByID: %v", err)
+	}
+	if got.TaskID == nil || *got.TaskID != taskID {
+		t.Errorf("TaskID = %v, want %d", got.TaskID, taskID)
+	}
+
+	rows, err := m.Timers().ListTimerSessionsByTask(taskID)
+	if err != nil {
+		t.Fatalf("ListTimerSessionsByTask: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("ListTimerSessionsByTask: got %d rows, want 2", len(rows))
+	}
+	seen := map[int64]bool{}
+	for _, r := range rows {
+		if r.TaskID == nil || *r.TaskID != taskID {
+			t.Errorf("row task_id = %v, want %d", r.TaskID, taskID)
+		}
+		seen[r.ID] = true
+	}
+	if !seen[s1] || !seen[s2] {
+		t.Errorf("rows %v missing sessions %d/%d", seen, s1, s2)
+	}
+
+	empty, err := m.Timers().ListTimerSessionsByTask(999999)
+	if err != nil {
+		t.Fatalf("ListTimerSessionsByTask empty: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Errorf("empty result = %#v, want non-nil empty slice", empty)
+	}
+
+	badTask := int64(999999)
+	if _, err := m.Timers().CreateTimerSession(nil, &badTask, "stopwatch", 60, 0, 0); err == nil {
+		t.Error("CreateTimerSession with nonexistent task: want FK error, got nil")
 	}
 }
 

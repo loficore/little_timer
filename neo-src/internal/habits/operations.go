@@ -333,9 +333,14 @@ func (o *Operations) DeleteSession(id int64) error {
 
 // ---- TimerSession（Phase 3 才会整体迁移到本包）----
 
-// CreateTimerSession 转发到 storage。
-func (o *Operations) CreateTimerSession(habitID *int64, mode string, workDuration, restDuration, loopCount int64) (int64, error) {
-	return o.sqlite.Timers().CreateTimerSession(habitID, mode, workDuration, restDuration, loopCount)
+// CreateTimerSession 转发到 storage。taskID 可空，用于把计时会话关联到任务。
+func (o *Operations) CreateTimerSession(habitID, taskID *int64, mode string, workDuration, restDuration, loopCount int64) (int64, error) {
+	return o.sqlite.Timers().CreateTimerSession(habitID, taskID, mode, workDuration, restDuration, loopCount)
+}
+
+// ListTimerSessionsByTask 返回关联到指定任务的计时会话。
+func (o *Operations) ListTimerSessionsByTask(taskID int64) ([]storage.TimerSessionRow, error) {
+	return o.sqlite.Timers().ListTimerSessionsByTask(taskID)
 }
 
 // GetTimerSession：id 非 nil 时按 id 取，否则取当前活动 session。

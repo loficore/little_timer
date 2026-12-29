@@ -68,6 +68,7 @@ type SessionRow struct {
 type TimerSessionRow struct {
 	ID                 int64  `json:"id"`
 	HabitID            *int64 `json:"habit_id"`
+	TaskID             *int64 `json:"task_id"`
 	Mode               string `json:"mode"`
 	StartedAt          int64  `json:"started_at"`
 	UpdatedAt          int64  `json:"updated_at"`
@@ -412,18 +413,19 @@ func (t *TimerSessionCrud) TodaySecondsForHabit(habitID int64, date string) (int
 
 // CreateTimerSession 插入新 timer_sessions 行并返回其 rowid。
 // started_at / updated_at 用 time.Now().Unix() 打时间戳。
-func (t *TimerSessionCrud) CreateTimerSession(habitID *int64, mode string, workDuration, restDuration, loopCount int64) (int64, error) {
+// taskID 可空；非空时指向 tasks(id)（外键约束由 SQLite 强制）。
+func (t *TimerSessionCrud) CreateTimerSession(habitID *int64, taskID *int64, mode string, workDuration, restDuration, loopCount int64) (int64, error) {
 	if t.db == nil {
 		return 0, ErrHabitQueryFailed
 	}
 	now := time.Now().Unix()
 
 	const insertSQL = `INSERT INTO timer_sessions
-		(habit_id, mode, started_at, updated_at, is_running, is_finished, is_paused, elapsed_seconds, paused_total_seconds, pause_started_at, last_synced_at, remaining_seconds, work_duration, rest_duration, loop_count, current_round, in_rest)
-		VALUES (?, ?, ?, ?, 1, 0, 0, 0, 0, NULL, ?, ?, ?, ?, ?, 0, 0);`
+		(habit_id, task_id, mode, started_at, updated_at, is_running, is_finished, is_paused, elapsed_seconds, paused_total_seconds, pause_started_at, last_synced_at, remaining_seconds, work_duration, rest_duration, loop_count, current_round, in_rest)
+		VALUES (?, ?, ?, ?, ?, 1, 0, 0, 0, 0, NULL, ?, ?, ?, ?, ?, 0, 0);`
 
 	res, err := t.db.Exec(insertSQL,
-		habitID, mode, now, now, now,
+		habitID, taskID, mode, now, now, now,
 		workDuration, workDuration, restDuration, loopCount,
 	)
 	if err != nil {
@@ -480,61 +482,114 @@ func (t *TimerSessionCrud) GetTimerSessionByID(sessionID int64) (TimerSessionRow
 	return t.getTimerSession(`WHERE id = ? LIMIT 1;`, &sessionID)
 }
 
-// getTimerSession 是 GetActive/GetByID 共享的 SELECT + scan。
-func (t *TimerSessionCrud) getTimerSession(whereClause string, arg any) (TimerSessionRow, error) {
+// ListTimerSessionsByTask 返回关联到指定 task 的全部 timer_session，
+// 按 started_at DESC, id DESC 排序。无匹配时返回空切片（非 nil）。
+func (t *TimerSessionCrud) ListTimerSessionsByTask(taskID int64) ([]TimerSessionRow, error) {
 	if t.db == nil {
-		return TimerSessionRow{}, ErrHabitQueryFailed
+		return nil, ErrHabitQueryFailed
 	}
-	const selectCols = `id, habit_id, mode, started_at, updated_at, is_running, is_finished, is_paused,
-		elapsed_seconds, paused_total_seconds, pause_started_at, last_synced_at, remaining_seconds, work_duration, rest_duration, loop_count, current_round, in_rest`
-	q := `SELECT ` + selectCols + ` FROM timer_sessions ` + whereClause
+	q := `SELECT ` + timerSessionSelectCols + `
+		FROM timer_sessions
+		WHERE task_id = ?
+		ORDER BY started_at DESC, id DESC;`
+	rows, err := t.db.Query(q, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHabitQueryFailed, err)
+	}
+	defer rows.Close()
 
+	out := []TimerSessionRow{}
+	for rows.Next() {
+		row, err := scanTimerSession(rows)
+		if err != nil {
+			return nil, fmt.Errorf("%w: scan: %w", ErrHabitQueryFailed, err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHabitQueryFailed, err)
+	}
+	return out, nil
+}
+
+const timerSessionSelectCols = `id, habit_id, task_id, mode, started_at, updated_at, is_running, is_finished, is_paused,
+		elapsed_seconds, paused_total_seconds, pause_started_at, last_synced_at, remaining_seconds, work_duration, rest_duration, loop_count, current_round, in_rest`
+
+// timerSessionScanner 抽象 *sql.Row / *sql.Rows 共有的 Scan 方法。
+type timerSessionScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanTimerSession 读取一行 timer_sessions 的共享列并映射到 TimerSessionRow。
+func scanTimerSession(sc timerSessionScanner) (TimerSessionRow, error) {
 	var (
 		row     TimerSessionRow
 		habit   sql.NullInt64
+		task    sql.NullInt64
 		isRun   int64
 		isFin   int64
 		isPause int64
 		inRest  int64
 	)
-	var rows *sql.Rows
-	var err error
-	if arg == nil {
-		rows, err = t.db.Query(q)
-	} else {
-		rows, err = t.db.Query(q, arg)
-	}
-	if err != nil {
-		return TimerSessionRow{}, fmt.Errorf("%w: %w", ErrHabitQueryFailed, err)
-	}
-	defer rows.Close()
-
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return TimerSessionRow{}, fmt.Errorf("%w: %w", ErrHabitQueryFailed, err)
-		}
-		return TimerSessionRow{}, ErrHabitNotFound
-	}
-
-	err = rows.Scan(
-		&row.ID, &habit, &row.Mode, &row.StartedAt, &row.UpdatedAt,
+	if err := sc.Scan(
+		&row.ID, &habit, &task, &row.Mode, &row.StartedAt, &row.UpdatedAt,
 		&isRun, &isFin, &isPause,
 		&row.ElapsedSeconds, &row.PausedTotalSeconds,
 		&row.PauseStartedAt, &row.LastSyncedAt, &row.RemainingSeconds,
 		&row.WorkDuration, &row.RestDuration, &row.LoopCount,
 		&row.CurrentRound, &inRest,
-	)
-	if err != nil {
-		return TimerSessionRow{}, fmt.Errorf("%w: scan: %w", ErrHabitQueryFailed, err)
+	); err != nil {
+		return TimerSessionRow{}, err
 	}
 	if habit.Valid {
 		v := habit.Int64
 		row.HabitID = &v
 	}
+	if task.Valid {
+		v := task.Int64
+		row.TaskID = &v
+	}
 	row.IsRunning = isRun != 0
 	row.IsFinished = isFin != 0
 	row.IsPaused = isPause != 0
 	row.InRest = inRest != 0
+	return row, nil
+}
+
+// getTimerSession 是 GetActive/GetByID 共享的 SELECT + scan。
+func (t *TimerSessionCrud) getTimerSession(whereClause string, arg any) (TimerSessionRow, error) {
+	if t.db == nil {
+		return TimerSessionRow{}, ErrHabitQueryFailed
+	}
+	q := `SELECT ` + timerSessionSelectCols + ` FROM timer_sessions ` + whereClause
+
+	var rowScanner timerSessionScanner
+	var rows *sql.Rows
+	var err error
+	if arg == nil {
+		rows, err = t.db.Query(q)
+		if err != nil {
+			return TimerSessionRow{}, fmt.Errorf("%w: %w", ErrHabitQueryFailed, err)
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			if err := rows.Err(); err != nil {
+				return TimerSessionRow{}, fmt.Errorf("%w: %w", ErrHabitQueryFailed, err)
+			}
+			return TimerSessionRow{}, ErrHabitNotFound
+		}
+		rowScanner = rows
+	} else {
+		rowScanner = t.db.QueryRow(q, arg)
+	}
+
+	row, err := scanTimerSession(rowScanner)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return TimerSessionRow{}, ErrHabitNotFound
+		}
+		return TimerSessionRow{}, fmt.Errorf("%w: scan: %w", ErrHabitQueryFailed, err)
+	}
 	return row, nil
 }
 

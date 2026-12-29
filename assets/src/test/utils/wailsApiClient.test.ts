@@ -8,7 +8,7 @@ import { ResetCredentials } from "../stubs/wails-bindings";
 const UNSUPPORTED_METHODS: Array<[string, () => Promise<unknown>]> = (() => {
   const c = new WailsAPIClient();
   return [
-    ["createTask", () => c.createTask("t")],
+    ["createTask", () => c.createTask({ title: "t" })],
     ["listTasks", () => c.listTasks()],
     ["getTask", () => c.getTask(1)],
     ["updateTask", () => c.updateTask(1, {})],
@@ -18,6 +18,17 @@ const UNSUPPORTED_METHODS: Array<[string, () => Promise<unknown>]> = (() => {
     ["deleteSubtask", () => c.deleteSubtask(1, 2, 1)],
     ["toggleSubtask", () => c.toggleSubtask(1, 2, "done", 1)],
     ["patchTaskScores", () => c.patchTaskScores(1, { version: 1 })],
+    ["listProjects", () => c.listProjects()],
+    ["createProject", () => c.createProject({ name: "p" })],
+    ["updateProject", () => c.updateProject(1, { name: "p" }, 1)],
+    ["deleteProject", () => c.deleteProject(1, 1)],
+    ["listTags", () => c.listTags()],
+    ["createTag", () => c.createTag({ name: "t" })],
+    ["deleteTag", () => c.deleteTag(1, 1)],
+    ["exportTasks", () => c.exportTasks("markdown")],
+    ["importTasks", () => c.importTasks("markdown", "- [ ] t")],
+    ["getTaskStats", () => c.getTaskStats()],
+    ["getFocusStats", () => c.getFocusStats({ group_by: "task" })],
     ["runSchedulePreview", () => c.runSchedulePreview("2026-11-07")],
     ["runScheduleApply", () => c.runScheduleApply("2026-11-07")],
     ["applySchedulePlacements", () => c.applySchedulePlacements([])],

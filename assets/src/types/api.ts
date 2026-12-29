@@ -385,6 +385,8 @@ export interface TimerStartOptions {
   restDuration?: number;
   /** 循环次数 */
   loopCount?: number;
+  /** 关联的待办任务 ID（透传为请求体的 task_id） */
+  taskId?: number;
 }
 
 /**

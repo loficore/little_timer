@@ -36,10 +36,18 @@ import type {
   Settings,
 } from "../types/api";
 import type {
+  FocusStatsDTO,
+  ImportResultDTO,
+  ProjectDTO,
   ScheduleApplyPlacement,
   SchedulerPlan,
   SubtaskDTO,
+  TagDTO,
+  TaskCreateInput,
   TaskDTO,
+  TaskListFilter,
+  TaskPatch,
+  TaskStatsDTO,
 } from "../types/tasks";
 import { UnsupportedOnPlatformError, isAndroid, type PlatformApi, type TaskScoresPatch } from "./platformApi";
 
@@ -446,10 +454,10 @@ export class WailsAPIClient implements PlatformApi {
   // Wails 绑定尚未暴露对应服务。调用即抛 UnsupportedOnPlatformError。
 
   /**
-   * 列出顶层任务（Android 未实现）。
-   * @param _status 状态过滤
+   * 列出任务（Android 未实现）。
+   * @param _filter 筛选条件
    */
-  async listTasks(_status?: string): Promise<TaskDTO[]> {
+  async listTasks(_filter?: TaskListFilter): Promise<TaskDTO[]> {
     return this.unsupported("待办");
   }
 
@@ -463,10 +471,9 @@ export class WailsAPIClient implements PlatformApi {
 
   /**
    * 直接创建任务（Android 未实现）。
-   * @param _title 标题
-   * @param _notes 备注（可选）
+   * @param _input 任务字段
    */
-  async createTask(_title: string, _notes?: string): Promise<TaskDTO> {
+  async createTask(_input: TaskCreateInput): Promise<TaskDTO> {
     return this.unsupported("待办");
   }
 
@@ -475,7 +482,7 @@ export class WailsAPIClient implements PlatformApi {
    * @param _id 任务 ID
    * @param _patch 要更新的字段
    */
-  async updateTask(_id: number, _patch: Partial<TaskDTO>): Promise<TaskDTO> {
+  async updateTask(_id: number, _patch: TaskPatch): Promise<TaskDTO> {
     return this.unsupported("待办");
   }
 
@@ -550,6 +557,110 @@ export class WailsAPIClient implements PlatformApi {
    * @param _body 评分 patch
    */
   async patchTaskScores(_id: number, _body: TaskScoresPatch): Promise<TaskDTO> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 项目列表（Android 未实现）。
+   * @param _includeArchived 是否包含已归档项目
+   */
+  async listProjects(_includeArchived?: boolean): Promise<ProjectDTO[]> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 创建项目（Android 未实现）。
+   * @param _input 项目字段
+   */
+  async createProject(_input: {
+    name: string;
+    color?: string;
+    order_index?: number;
+  }): Promise<ProjectDTO> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 更新项目（Android 未实现）。
+   * @param _id 项目 ID
+   * @param _patch 要更新的字段
+   * @param _version 项目当前版本
+   */
+  async updateProject(
+    _id: number,
+    _patch: { name?: string; color?: string; order_index?: number; archived?: boolean },
+    _version: number,
+  ): Promise<ProjectDTO> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 删除项目（Android 未实现）。
+   * @param _id 项目 ID
+   * @param _version 项目当前版本
+   */
+  async deleteProject(_id: number, _version: number): Promise<void> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 标签列表（Android 未实现）。
+   */
+  async listTags(): Promise<TagDTO[]> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 创建标签（Android 未实现）。
+   * @param _input 标签字段
+   */
+  async createTag(_input: { name: string; color?: string }): Promise<TagDTO> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 删除标签（Android 未实现）。
+   * @param _id 标签 ID
+   * @param _version 标签当前版本
+   */
+  async deleteTag(_id: number, _version: number): Promise<void> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 导出任务（Android 未实现）。
+   * @param _format 导出格式
+   */
+  async exportTasks(_format: "json" | "markdown"): Promise<string> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 导入任务（Android 未实现）。
+   * @param _format 导入格式
+   * @param _data 导入内容文本
+   */
+  async importTasks(_format: "json" | "markdown", _data: string): Promise<ImportResultDTO> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 待办统计（Android 未实现）。
+   * @param _range 日期范围
+   */
+  async getTaskStats(_range?: { from?: string; to?: string }): Promise<TaskStatsDTO> {
+    return this.unsupported("待办");
+  }
+
+  /**
+   * 专注统计（Android 未实现）。
+   * @param _params 日期范围与分组方式
+   */
+  async getFocusStats(_params: {
+    from?: string;
+    to?: string;
+    group_by?: "task" | "project" | "day";
+  }): Promise<FocusStatsDTO> {
     return this.unsupported("待办");
   }
 

@@ -39,10 +39,18 @@ import type {
   WallpaperUploadResult,
 } from "../types/api";
 import type {
+  FocusStatsDTO,
+  ImportResultDTO,
+  ProjectDTO,
   ScheduleApplyPlacement,
   SchedulerPlan,
   SubtaskDTO,
+  TagDTO,
+  TaskCreateInput,
   TaskDTO,
+  TaskListFilter,
+  TaskPatch,
+  TaskStatsDTO,
 } from "../types/tasks";
 
 /**
@@ -345,10 +353,10 @@ export interface WallpaperApi {
  */
 export interface TaskApi {
   /**
-   * 列出顶层任务（可按状态过滤）
-   * @param status 状态过滤
+   * 列出顶层任务(可按筛选条件过滤)
+   * @param filter 筛选条件(缺省列出全部顶层任务)
    */
-  listTasks(status?: string): Promise<TaskDTO[]>;
+  listTasks(filter?: TaskListFilter): Promise<TaskDTO[]>;
   /**
    * 取单条任务（含子任务）
    * @param id 任务 ID
@@ -356,16 +364,15 @@ export interface TaskApi {
   getTask(id: number): Promise<TaskDTO>;
   /**
    * 直接创建任务
-   * @param title 标题
-   * @param notes 备注（可选）
+   * @param input 任务字段（title 必填）
    */
-  createTask(title: string, notes?: string): Promise<TaskDTO>;
+  createTask(input: TaskCreateInput): Promise<TaskDTO>;
   /**
    * 局部更新任务（指针语义）
    * @param id 任务 ID
    * @param patch 要更新的字段（version 必带）
    */
-  updateTask(id: number, patch: Partial<TaskDTO>): Promise<TaskDTO>;
+  updateTask(id: number, patch: TaskPatch): Promise<TaskDTO>;
   /**
    * 删除任务
    * @param id 任务 ID
@@ -422,6 +429,71 @@ export interface TaskApi {
    * @param body 评分 patch（version 必带）
    */
   patchTaskScores(id: number, body: TaskScoresPatch): Promise<TaskDTO>;
+  /**
+   * 项目列表
+   * @param includeArchived 是否包含已归档项目
+   */
+  listProjects(includeArchived?: boolean): Promise<ProjectDTO[]>;
+  /**
+   * 创建项目
+   * @param input 项目字段（name 必填）
+   */
+  createProject(input: { name: string; color?: string; order_index?: number }): Promise<ProjectDTO>;
+  /**
+   * 更新项目（含归档）
+   * @param id 项目 ID
+   * @param patch 要更新的字段
+   * @param version 项目当前版本
+   */
+  updateProject(
+    id: number,
+    patch: { name?: string; color?: string; order_index?: number; archived?: boolean },
+    version: number,
+  ): Promise<ProjectDTO>;
+  /**
+   * 删除项目
+   * @param id 项目 ID
+   * @param version 项目当前版本
+   */
+  deleteProject(id: number, version: number): Promise<void>;
+  /** 标签列表 */
+  listTags(): Promise<TagDTO[]>;
+  /**
+   * 创建标签
+   * @param input 标签字段（name 必填）
+   */
+  createTag(input: { name: string; color?: string }): Promise<TagDTO>;
+  /**
+   * 删除标签
+   * @param id 标签 ID
+   * @param version 标签当前版本
+   */
+  deleteTag(id: number, version: number): Promise<void>;
+  /**
+   * 导出任务（json 返回 JSON 文本，markdown 返回 Markdown 文本）
+   * @param format 导出格式
+   */
+  exportTasks(format: "json" | "markdown"): Promise<string>;
+  /**
+   * 导入任务（只新增不覆盖）
+   * @param format 导入格式
+   * @param data 导入内容文本
+   */
+  importTasks(format: "json" | "markdown", data: string): Promise<ImportResultDTO>;
+  /**
+   * 待办统计
+   * @param range 日期范围（YYYY-MM-DD，缺省近 30 天）
+   */
+  getTaskStats(range?: { from?: string; to?: string }): Promise<TaskStatsDTO>;
+  /**
+   * 专注统计
+   * @param params 日期范围与分组方式（task|project|day）
+   */
+  getFocusStats(params: {
+    from?: string;
+    to?: string;
+    group_by?: "task" | "project" | "day";
+  }): Promise<FocusStatsDTO>;
 }
 
 /**

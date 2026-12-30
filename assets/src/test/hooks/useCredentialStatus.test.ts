@@ -46,7 +46,7 @@ describe("useCredentialStatus", () => {
     expect(result.current.status?.reason).toBe("locked");
   });
 
-  it("unlock() 成功后用返回状态覆盖 status", async () => {
+  it("启动发现锁定时主动触发一次原生解锁对话框", async () => {
     mockClient.getCredentialStatus.mockResolvedValue({
       backend: "secret-service",
       reason: "locked",
@@ -63,8 +63,37 @@ describe("useCredentialStatus", () => {
     });
 
     const { result } = renderHook(() => useCredentialStatus());
+
     await waitFor(() => {
-      expect(result.current.status?.locked).toBe(true);
+      expect(result.current.status?.locked).toBe(false);
+    });
+    // 只自动弹一次，不会因为状态刷新反复触发。
+    expect(mockClient.unlockCredentials).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("手动 unlock() 成功后用返回状态覆盖 status", async () => {
+    mockClient.getCredentialStatus.mockResolvedValue({
+      backend: "secret-service",
+      reason: "locked",
+      detail: "",
+      has_secret: true,
+      locked: true,
+    });
+    // 第一次（启动时自动弹出的对话框）被用户取消，之后手动点重试成功。
+    mockClient.unlockCredentials
+      .mockRejectedValueOnce(new VersionConflictError("version conflict", "unlock_failed"))
+      .mockResolvedValueOnce({
+        backend: "secret-service",
+        reason: "",
+        detail: "",
+        has_secret: true,
+        locked: false,
+      });
+
+    const { result } = renderHook(() => useCredentialStatus());
+    await waitFor(() => {
+      expect(result.current.error).toBe("credentials.unlock_failed");
     });
 
     let next: unknown;
@@ -72,14 +101,14 @@ describe("useCredentialStatus", () => {
       next = await result.current.unlock();
     });
 
-    expect(mockClient.unlockCredentials).toHaveBeenCalledTimes(1);
+    expect(mockClient.unlockCredentials).toHaveBeenCalledTimes(2);
     expect((next as { locked?: boolean }).locked).toBe(false);
     expect(result.current.status?.locked).toBe(false);
     expect(result.current.error).toBeNull();
     expect(result.current.unlocking).toBe(false);
   });
 
-  it("unlock() 遇到 unlock_failed 的 409 时设置错误并触发 refresh", async () => {
+  it("解锁失败（409 unlock_failed）时设置错误并刷新状态，自动触发只发生一次", async () => {
     mockClient.getCredentialStatus.mockResolvedValue({
       backend: "secret-service",
       reason: "locked",
@@ -93,18 +122,14 @@ describe("useCredentialStatus", () => {
 
     const { result } = renderHook(() => useCredentialStatus());
     await waitFor(() => {
-      expect(result.current.status?.locked).toBe(true);
-    });
-    expect(mockClient.getCredentialStatus).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      await result.current.unlock();
+      expect(result.current.error).toBe("credentials.unlock_failed");
     });
 
-    expect(result.current.error).toBe("credentials.unlock_failed");
     expect(result.current.unlocking).toBe(false);
     expect(result.current.status?.locked).toBe(true);
+    // 初次拉取 + 解锁失败后 refresh 各一次。
     expect(mockClient.getCredentialStatus).toHaveBeenCalledTimes(2);
+    expect(mockClient.unlockCredentials).toHaveBeenCalledTimes(1);
   });
 
   it("接口抛错时不抛出，按未锁定 / 无状态处理", async () => {

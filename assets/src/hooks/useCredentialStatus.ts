@@ -117,5 +117,16 @@ export const useCredentialStatus = (): UseCredentialStatusReturn => {
     }
   }, [refresh]);
 
+  // 启动时一发现密钥环锁定就**主动**弹一次系统原生解锁对话框（KWallet 的
+  // 钱包解锁框 / gnome-keyring 的口令框）—— 这是用户要的"主动弹出"。
+  // 只自动触发一次：用户取消后不再反复弹，改由界面里的弹窗给手动重试入口。
+  const autoUnlockTriedRef = useRef(false);
+  useEffect(() => {
+    if (autoUnlockTriedRef.current) return;
+    if (status?.locked !== true) return;
+    autoUnlockTriedRef.current = true;
+    void unlock();
+  }, [status, unlock]);
+
   return { status, loading, refresh, unlock, unlocking, error };
 };

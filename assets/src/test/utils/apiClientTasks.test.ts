@@ -235,6 +235,20 @@ describe("APIClient 待办域", () => {
     });
   });
 
+  describe("deleteTask", () => {
+    it("204 No Content 不应被当成失败（不解析空 body）", async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 204,
+        json: async () => {
+          throw new SyntaxError("Unexpected end of JSON input");
+        },
+      });
+
+      await expect(client.deleteTask(1, 3)).resolves.toBeUndefined();
+    });
+  });
+
   describe("项目", () => {
     it("listProjects 应该带 include_archived", async () => {
       mockFetch.mockResolvedValueOnce({ ok: true, json: async () => [{ id: 1, name: "工作" }] });

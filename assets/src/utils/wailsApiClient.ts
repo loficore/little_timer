@@ -698,13 +698,6 @@ export class WailsAPIClient implements PlatformApi {
     const BS = await this._b('BackupService');
     await BS.ResetCredentials();
   }
-
-  /**
-   * 锁定凭据（Android 未实现）。
-   */
-  async lockCredentials(): Promise<{ success: boolean }> {
-    return this.unsupported("凭据管理");
-  }
 }
 
 export { isAndroid };

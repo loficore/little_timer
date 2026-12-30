@@ -32,7 +32,6 @@ const UNSUPPORTED_METHODS: Array<[string, () => Promise<unknown>]> = (() => {
     ["runSchedulePreview", () => c.runSchedulePreview("2026-11-07")],
     ["runScheduleApply", () => c.runScheduleApply("2026-11-07")],
     ["applySchedulePlacements", () => c.applySchedulePlacements([])],
-    ["lockCredentials", () => c.lockCredentials()],
   ];
 })();
 

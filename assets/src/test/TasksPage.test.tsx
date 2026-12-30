@@ -126,7 +126,10 @@ describe("TasksPage", () => {
     render(<TasksPage />);
 
     await waitFor(() => expect(screen.getByText("写周报")).toBeTruthy());
-    mocks.client.updateTask.mockRejectedValueOnce(new VersionConflictError());
+    // 重试一次后仍冲突 → 走 toast + refresh。
+    mocks.client.updateTask
+      .mockRejectedValueOnce(new VersionConflictError())
+      .mockRejectedValueOnce(new VersionConflictError());
     mocks.client.listTasks.mockClear();
 
     fireEvent.click(screen.getByTestId("task-complete-1"));
@@ -290,7 +293,10 @@ describe("TasksPage", () => {
     });
 
     await waitFor(() => expect(mocks.client.listTasks).toHaveBeenCalled());
-    mocks.client.updateTask.mockRejectedValueOnce(new VersionConflictError());
+    // 重试一次后仍冲突 → 走 toast + refresh。
+    mocks.client.updateTask
+      .mockRejectedValueOnce(new VersionConflictError())
+      .mockRejectedValueOnce(new VersionConflictError());
     mocks.client.listTasks.mockClear();
     fireEvent.dragStart(screen.getByTestId("board-task-1"), { dataTransfer: dt });
     fireEvent.drop(screen.getByTestId("board-column-done"), { dataTransfer: dt });

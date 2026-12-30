@@ -55,6 +55,30 @@ function errorCodeOf(err: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * 409 时用 getTask(id) 拉最新 version 并重发一次；第二次仍冲突就把
+ * VersionConflictError 原样抛出（交给 runMutation 走 toast + refresh）。
+ * `code === "task_blocked"` 是依赖阻塞而非版本冲突，直接抛出、不重试。
+ */
+export async function withConflictRetry<T>(
+  taskId: number,
+  initialVersion: number,
+  submit: (version: number) => Promise<T>,
+): Promise<T> {
+  try {
+    return await submit(initialVersion);
+  } catch (err) {
+    if (
+      !(err instanceof VersionConflictError) ||
+      err.code === "task_blocked"
+    ) {
+      throw err;
+    }
+    const fresh = await getAPIClient().getTask(taskId);
+    return await submit(fresh.version);
+  }
+}
+
 /** 待办页数据 / 筛选状态与写操作 hook。 */
 export function useTasks(): UseTasks {
   const [tasks, setTasks] = useState<TaskDTO[]>([]);
@@ -137,7 +161,11 @@ export function useTasks(): UseTasks {
 
   const updateTask = useCallback(
     (id: number, patch: TaskPatch) =>
-      runMutation(() => getAPIClient().updateTask(id, patch)),
+      runMutation(() =>
+        withConflictRetry(id, patch.version ?? 0, (version) =>
+          getAPIClient().updateTask(id, { ...patch, version }),
+        ),
+      ),
     [runMutation],
   );
 
@@ -145,7 +173,9 @@ export function useTasks(): UseTasks {
     (task: TaskDTO) => {
       const status = task.status === "done" ? "active" : "done";
       return runMutation(() =>
-        getAPIClient().updateTask(task.id, { version: task.version, status }),
+        withConflictRetry(task.id, task.version, (version) =>
+          getAPIClient().updateTask(task.id, { version, status }),
+        ),
       );
     },
     [runMutation],
@@ -153,7 +183,19 @@ export function useTasks(): UseTasks {
 
   const deleteTask = useCallback(
     (task: TaskDTO) =>
-      runMutation(() => getAPIClient().deleteTask(task.id, task.version)),
+      runMutation(async () => {
+        try {
+          await withConflictRetry(task.id, task.version, (version) =>
+            getAPIClient().deleteTask(task.id, version),
+          );
+        } catch (err) {
+          // 409 后 getTask 404：任务已被别人删掉，视为删除成功。
+          if (err instanceof ApiError && err.status === 404) {
+            return;
+          }
+          throw err;
+        }
+      }),
     [runMutation],
   );
 

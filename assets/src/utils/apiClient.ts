@@ -161,6 +161,13 @@ export class APIClient implements PlatformApi {
         if (!res.ok) {
             throw await responseError(res);
         }
+        // 204 No Content 没有 body：res.json() 会抛 "Unexpected end of JSON
+        // input"（Firefox: "JSON.parse: unexpected end of data at line 1 column
+        // 1 of the JSON data"），把一次**成功**的写操作报成失败。这里对无内容
+        // 响应直接返回 undefined，由调用方按 void 消费。
+        if (res.status === 204) {
+            return undefined as T;
+        }
         return res.json() as Promise<T>;
     }
 
@@ -551,11 +558,18 @@ export class APIClient implements PlatformApi {
     }
 
     /**
-     * 锁定凭证
-     * @returns 返回含成功状态的 Promise
+     * 触发系统密钥环的原生解锁对话框（KWallet / gnome-keyring）。
+     *
+     * 后端 `POST /api/credentials/unlock` 走 XDG Secret Service 的 Prompt
+     * 协议：集合被锁定时 daemon 交回一个 Prompt 对象，调用它就会让桌面弹出
+     * 自己的解锁界面（KDE 上即 KWallet 的钱包解锁框）。成功返回最新凭据状态
+     * （`locked=false`）；用户取消或仍锁定 → 409 `unlock_failed`。
+     *
+     * 只有需要交互解锁的后端（secret-service）会真的弹框；file / android /
+     * windows 后端没有"锁"这个概念，直接返回当前状态。
      */
-    async lockCredentials(): Promise<{ success: boolean }> {
-        return this.fetchJson<{ success: boolean }>(`${this.baseUrl}/api/backup/lock`, {
+    async unlockCredentials(): Promise<CredentialStatus> {
+        return this.fetchJson<CredentialStatus>(`${this.baseUrl}/api/credentials/unlock`, {
             method: "POST",
         });
     }

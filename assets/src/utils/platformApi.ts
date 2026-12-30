@@ -321,8 +321,6 @@ export interface CredentialApi {
   getCredentialStatus(): Promise<CredentialStatus>;
   /** 重置凭据：删除主密钥并清空全部凭据（破坏性） */
   resetCredentials(): Promise<void>;
-  /** 锁定凭据 */
-  lockCredentials(): Promise<{ success: boolean }>;
 }
 
 /**

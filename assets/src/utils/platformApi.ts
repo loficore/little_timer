@@ -321,6 +321,14 @@ export interface CredentialApi {
   getCredentialStatus(): Promise<CredentialStatus>;
   /** 重置凭据：删除主密钥并清空全部凭据（破坏性） */
   resetCredentials(): Promise<void>;
+  /**
+   * 触发系统密钥环的原生解锁对话框（Linux: XDG Secret Service Prompt →
+   * KWallet 钱包解锁框 / gnome-keyring 口令框），返回最新状态。
+   *
+   * 用户取消对话框 / 解锁后仍锁定 → 409 + code=unlock_failed。
+   * 没有"锁"这个概念的后端（Android / Windows / file）直接回当前状态。
+   */
+  unlockCredentials(): Promise<CredentialStatus>;
 }
 
 /**

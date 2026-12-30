@@ -698,6 +698,17 @@ export class WailsAPIClient implements PlatformApi {
     const BS = await this._b('BackupService');
     await BS.ResetCredentials();
   }
+
+  /**
+   * 触发系统密钥环解锁对话框。
+   *
+   * 安卓没有"密钥环锁定"这个概念（Android Keystore 在主密钥可用的前提下
+   * 随时可读），所以这里直接回当前状态 —— 与桌面 HTTP 的
+   * `POST /api/credentials/unlock` 保持同一签名，locked 恒为 false。
+   */
+  async unlockCredentials(): Promise<CredentialStatus> {
+    return this.getCredentialStatus();
+  }
 }
 
 export { isAndroid };

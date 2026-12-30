@@ -30,10 +30,10 @@ export interface UseCredentialStatusReturn {
   error: string | null;
 }
 
-type CredentialClient = {
+interface CredentialClient {
   getCredentialStatus?: () => Promise<CredentialStatus | null | undefined>;
   unlockCredentials?: () => Promise<CredentialStatus | null | undefined>;
-};
+}
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;

@@ -12,7 +12,7 @@ import { KeystoreUnlockModal } from "./components/settings/KeystoreUnlockModal";
 import { getFrontendLogLevel, isPerfDebugEnabled, isWebViewRuntime, logError, logLifecycle, logPerf } from "./utils/logger";
 import { useAppSettings, logWallpaperDebug } from "./hooks/useAppSettings";
 import { useCredentialStatus } from "./hooks/useCredentialStatus";
-import { resolveWallpaperUrl, WALLPAPER_FALLBACK_GRADIENT } from "./utils/constants";
+import { resolveWallpaperUrl } from "./utils/constants";
 import { t } from "./utils/i18n";
 import { capabilities, type PlatformCapabilities } from "./utils/platformApi";
 import { TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, CalendarIcon, CheckIconComponent } from "./utils/icons";
@@ -145,7 +145,7 @@ export const App = () => {
       .trim();
     html.style.background = "";
     html.style.backgroundColor = fallbackColor || "var(--bg-primary)";
-    html.style.backgroundImage = `url(${imgUrl}), ${WALLPAPER_FALLBACK_GRADIENT}`;
+    html.style.backgroundImage = `url(${imgUrl})`;
     html.style.backgroundSize = "cover";
     html.style.backgroundPosition = "center";
     html.style.backgroundAttachment = "scroll";

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { getSettings, applySettings, applyTheme, waitForTheme } from "../helpers/settingsApi";
+import { decodePng } from "../../../utils/color";
 
 const baseURL = "http://127.0.0.1:5173";
 
@@ -14,6 +15,14 @@ async function pageBackground(page: Page) {
     const cs = getComputedStyle(document.documentElement);
     return { bg: cs.backgroundColor, bgImage: cs.backgroundImage };
   });
+}
+
+/** 截图采样页面空白处的实际像素（计时页 y=600 处无内容） */
+async function blankAreaPixel(page: Page): Promise<[number, number, number]> {
+  const buf = await page.screenshot();
+  const { pixels } = decodePng(buf as Buffer);
+  const p = pixels[600][195];
+  return [p[0], p[1], p[2]];
 }
 
 test.describe("主题渲染闭合", () => {
@@ -49,6 +58,26 @@ test.describe("主题渲染闭合", () => {
       expect(r, "暗色底偏暗").toBeLessThan(80);
       expect(g, "暗色底偏暗").toBeLessThan(80);
       expect(b, "暗色底偏暗").toBeLessThan(80);
+    } finally {
+      await applySettings(baseline).catch(() => {});
+    }
+  });
+
+  test("浅色主题下壁纸 404 仍回落主题底色", async ({ page }) => {
+    const baseline = await getSettings();
+    try {
+      await applySettings({
+        ...baseline,
+        basic: { ...baseline.basic, theme_mode: "light", wallpaper: "local:missing.png" },
+      });
+      await page.goto(baseURL);
+      await waitForTheme(page, "light");
+      await page.waitForTimeout(500);
+
+      const [r, g, b] = await blankAreaPixel(page);
+      expect(r, "壁纸失败后应落回浅色底").toBeGreaterThan(150);
+      expect(g).toBeGreaterThan(150);
+      expect(b).toBeGreaterThan(150);
     } finally {
       await applySettings(baseline).catch(() => {});
     }

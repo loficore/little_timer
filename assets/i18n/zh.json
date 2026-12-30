@@ -343,6 +343,12 @@
     "reset_confirm": "重置会删除系统密钥环中的主密钥，并清空全部已保存的凭据（API Key、WebDAV / S3 备份凭据）。之后需要重新填写一遍。确定继续？",
     "reset_done": "凭据已重置",
     "reset_failed": "重置失败，请检查系统密钥服务是否可用",
+    "locked_title": "系统密钥环已锁定",
+    "locked_detail": "云同步（WebDAV / S3 备份）要读取系统密钥环里的凭据，而密钥环现在处于锁定状态。点「解锁系统密钥环」后会弹出系统自己的解锁框（KDE 上是 KWallet 的钱包解锁框）。",
+    "locked_sync_hint": "解锁后才能使用云同步功能。",
+    "unlock_action": "解锁系统密钥环",
+    "unlock_later": "稍后再说",
+    "unlock_failed": "解锁未成功，系统密钥环仍处于锁定状态",
     "backend": {
       "secretService": "系统密钥环（Secret Service）",
       "androidKeystore": "Android Keystore",

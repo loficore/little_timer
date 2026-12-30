@@ -8,8 +8,10 @@ import { TasksPage } from "./TasksPage";
 import { PlanPage } from "./PlanPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ToastContainer, showToast } from "./components/common/Toast";
+import { KeystoreUnlockModal } from "./components/settings/KeystoreUnlockModal";
 import { getFrontendLogLevel, isPerfDebugEnabled, isWebViewRuntime, logError, logLifecycle, logPerf } from "./utils/logger";
 import { useAppSettings, logWallpaperDebug } from "./hooks/useAppSettings";
+import { useCredentialStatus } from "./hooks/useCredentialStatus";
 import { resolveWallpaperUrl, WALLPAPER_FALLBACK_GRADIENT } from "./utils/constants";
 import { t } from "./utils/i18n";
 import { capabilities, type PlatformCapabilities } from "./utils/platformApi";
@@ -52,6 +54,13 @@ export const App = () => {
   const page: Page = capabilities[PAGE_CAPABILITY[rawPage]] ? rawPage : "timer";
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { settings, normalizeWallpaper, updateSettings } = useAppSettings();
+  // 启动即检查系统密钥环是否锁定，锁定则在任意页面弹出解锁引导。
+  const {
+    status: credentialStatus,
+    unlocking: credentialUnlocking,
+    error: credentialUnlockError,
+    unlock: unlockCredentials,
+  } = useCredentialStatus();
   const previousErrorToastRef = useRef<string | null>(null);
 
   const navigateTo = (newPage: Page) => {
@@ -237,6 +246,13 @@ export const App = () => {
       </div>
 
       <ToastContainer />
+
+      <KeystoreUnlockModal
+        status={credentialStatus}
+        unlocking={credentialUnlocking}
+        error={credentialUnlockError}
+        onUnlock={unlockCredentials}
+      />
 
       {/* 底部导航 - 移动端 */}
       <nav

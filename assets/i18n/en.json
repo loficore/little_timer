@@ -343,6 +343,12 @@
     "reset_confirm": "Resetting deletes the master key from your system keyring and clears every saved credential (API key, WebDAV / S3 backup credentials). You will need to re-enter them all. Continue?",
     "reset_done": "Credentials reset",
     "reset_failed": "Reset failed — check that the system key service is available",
+    "locked_title": "System keyring is locked",
+    "locked_detail": "Cloud sync (WebDAV / S3 backup) needs the credentials stored in your system keyring, and the keyring is currently locked. Press Unlock system keyring and the desktop's own unlock dialog will appear (the KWallet wallet prompt on KDE).",
+    "locked_sync_hint": "Unlock it before cloud sync (backup) can work.",
+    "unlock_action": "Unlock system keyring",
+    "unlock_later": "Later",
+    "unlock_failed": "Unlock did not complete; the keyring is still locked.",
     "backend": {
       "secretService": "System keyring (Secret Service)",
       "androidKeystore": "Android Keystore",

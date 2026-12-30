@@ -43,9 +43,10 @@ describe("layout.css 样式一致性测试", () => {
     expect(block).toContain("transform: translateY(0)");
   });
 
-  it("my-bottom-nav 用 3 列网格容纳主导航项(timer/habits/plan)；stats/settings 移至移动端顶栏", () => {
-    const navMatch = cssContent.match(/\.my-bottom-nav\s*\{[^}]*grid-template-columns[^}]*\}/s);
-    expect(navMatch, ".my-bottom-nav 应有 grid-template-columns 规则").toBeTruthy();
-    expect(navMatch![0]).toContain("repeat(3, minmax(0, 1fr))");
+  it("my-bottom-nav 按入口数量自适应列数（自动列流，不写死列数）", () => {
+    const navMatch = cssContent.match(/\.my-bottom-nav\s*\{[^}]*grid-auto-flow:\s*column[^}]*\}/s);
+    expect(navMatch, ".my-bottom-nav 应使用 grid-auto-flow: column").toBeTruthy();
+    expect(navMatch![0]).toContain("grid-auto-columns: minmax(0, 1fr)");
+    expect(navMatch![0]).not.toContain("grid-template-columns");
   });
 });

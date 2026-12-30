@@ -114,6 +114,7 @@ export const App = () => {
     const html = document.documentElement;
 
     if (!wp) {
+      html.classList.remove("has-wallpaper");
       html.style.background = "";
       html.style.backgroundColor = "";
       html.style.backgroundImage = "";
@@ -124,6 +125,7 @@ export const App = () => {
     }
 
     if (wp.startsWith("linear") || wp.startsWith("#")) {
+      html.classList.remove("has-wallpaper");
       html.style.backgroundImage = "";
       html.style.background = wp;
       try {
@@ -134,12 +136,14 @@ export const App = () => {
     }
 
     // 图片壁纸：直接设 background-image，不再用 new Image() 预探测一遍
-    // （那次探测会额外解码一份位图）。图片 404 时露出的是 background-color ——
-    // 它固定引用 var(--bg-primary)，随主题即时变化，不会停在设置壁纸时的旧主题色。
+    // （那次探测会额外解码一份位图）。图片 404 时露出的底色由 CSS 类
+    // html.has-wallpaper 提供（background-color: var(--bg-primary)），
+    // 随主题即时变化，不会停在设置壁纸时的旧主题色。
     // 整页不滚动，attachment 用 scroll 即少一层合成。
     const imgUrl = resolveWallpaperUrl(wp);
+    html.classList.add("has-wallpaper");
     html.style.background = "";
-    html.style.backgroundColor = "var(--bg-primary)";
+    html.style.backgroundColor = "";
     html.style.backgroundImage = `url(${imgUrl})`;
     html.style.backgroundSize = "cover";
     html.style.backgroundPosition = "center";

@@ -82,4 +82,30 @@ test.describe("主题渲染闭合", () => {
       await applySettings(baseline).catch(() => {});
     }
   });
+  test("壁纸失败后切主题，底色跟随新主题（不刷新页面）", async ({ page }) => {
+    const baseline = await getSettings();
+    try {
+      await applySettings({
+        ...baseline,
+        basic: { ...baseline.basic, theme_mode: "dark", wallpaper: "local:missing.png" },
+      });
+      await page.goto(baseURL);
+      await waitForTheme(page, "dark");
+      await page.waitForTimeout(300);
+
+      const before = await blankAreaPixel(page);
+      expect(before[0], "初始应为暗色底").toBeLessThan(80);
+
+      // 模拟界面内切主题：applyTheme 只切 html 的 light-mode 类，不重新挂载
+      await page.evaluate(() => document.documentElement.classList.add("light-mode"));
+      await page.waitForTimeout(200);
+
+      const after = await blankAreaPixel(page);
+      expect(after[0], "切到浅色后底色应跟随之变浅").toBeGreaterThan(150);
+      expect(after[1]).toBeGreaterThan(150);
+      expect(after[2]).toBeGreaterThan(150);
+    } finally {
+      await applySettings(baseline).catch(() => {});
+    }
+  });
 });

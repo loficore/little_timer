@@ -176,6 +176,13 @@ func (f *fileKeystore) DeleteMasterKey() error {
 	return nil
 }
 
+// Locked 恒 (false, nil):文件后端的 master key 就是磁盘上的 0600 文件,
+// 没有"锁定"这个概念。
+func (f *fileKeystore) Locked() (bool, error) { return false, nil }
+
+// Unlock 为 no-op:文件后端没有锁可解。
+func (f *fileKeystore) Unlock() error { return nil }
+
 // masterKey 读取并校验 master key 文件,返回 32 字节密钥。
 // 文件不存在返回 ErrNotFound。
 func (f *fileKeystore) masterKey() ([]byte, error) {

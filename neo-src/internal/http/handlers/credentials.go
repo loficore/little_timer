@@ -64,4 +64,29 @@ func CredentialsReset(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// CredentialsUnlock POST /api/credentials/unlock —— 主动唤起系统密钥环的
+// 原生解锁对话框(KDE 上是 KWallet 的钱包解锁框,GNOME 上是 gnome-keyring
+// 的口令框)。前端调它来把"密钥环已锁定、云同步不可用"变成用户可操作的一步。
+//
+// 契约:
+//   - 200 + CredentialStatus  —— 解锁完成(或后端本来就没有"锁"这个概念);
+//   - 409 + code="unlock_failed" —— 用户取消对话框 / 解锁后仍锁定 / 等待超时;
+//   - 错误文本只含原因,绝不含凭据材料。
+func CredentialsUnlock(c *gin.Context) {
+	a := appFromCtx(c)
+	st, err := a.UnlockCredentials()
+	if err != nil {
+		log.Warn("credentials.unlock failed", "error", err.Error())
+		c.JSON(http.StatusConflict, gin.H{
+			"success": false,
+			"code":    "unlock_failed",
+			"error":   "解锁系统密钥环失败：" + err.Error(),
+			"detail":  err.Error(),
+		})
+		return
+	}
+	log.Info("credentials.unlock ok", "backend", st.Backend)
+	c.JSON(http.StatusOK, st)
+}
+
 var _ = domain.CredentialStatus{}

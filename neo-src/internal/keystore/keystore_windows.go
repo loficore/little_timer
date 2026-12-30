@@ -66,6 +66,13 @@ func (windowsStore) HasMasterKey() (bool, error) { return true, nil }
 // DeleteMasterKey 为 no-op:用户主密钥生命周期归 OS,应用不得触碰。
 func (windowsStore) DeleteMasterKey() error { return nil }
 
+// Locked 恒 (false, nil):DPAPI 用户主密钥随用户登录档案托管,
+// 登录态即可用,没有需要应用触发的解锁步骤。
+func (windowsStore) Locked() (bool, error) { return false, nil }
+
+// Unlock 为 no-op:DPAPI 没有"锁"这个概念。
+func (windowsStore) Unlock() error { return nil }
+
 // Seal 调 CryptProtectData 把明文加密成 DPAPI blob;proc 返回 0 一律
 // 返回包装 ErrUnseal 的错误(只含 HRESULT 与长度,不含数据)。
 func (windowsStore) Seal(plaintext []byte) ([]byte, error) {

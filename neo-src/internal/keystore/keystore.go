@@ -24,6 +24,10 @@ const (
 	// ErrUnavailable:平台密钥托管通道不可用(keyring daemon 未运行、
 	// collection 锁定、JNI 断连,或本平台尚未实现)。
 	ErrUnavailable KeystoreError = "keystore unavailable"
+
+	// ErrLocked:密钥环处于锁定态,用户交互解锁后才能继续。
+	// 与 ErrUnavailable 区分:前者是「能解锁就有救」,后者是「通道不存在/坏了」。
+	ErrLocked KeystoreError = "keystore locked"
 )
 
 func (e KeystoreError) Error() string { return string(e) }
@@ -56,6 +60,20 @@ type Keystore interface {
 
 	// Delete 移除 master key item(幂等)。供 Reset 与迁移收尾使用。
 	DeleteMasterKey() error
+
+	// Locked 报告平台密钥环当前是否处于锁定态 —— 锁定时 Seal/Unseal
+	// 取不到 master key,要等用户解锁。
+	//
+	// 只有 Linux Secret Service(KWallet / gnome-keyring / KeePassXC)存在
+	// 这种状态;file、android、windows 后端恒 (false, nil)。
+	Locked() (bool, error)
+
+	// Unlock 触发系统自己的解锁对话框并等待其完成(Linux:XDG Secret
+	// Service 的 Prompt 协议 → KWallet 钱包解锁框 / gnome-keyring 口令框)。
+	//
+	// 本就未锁定、或后端没有"锁"这个概念时是无害的 no-op。
+	// 用户取消对话框时返回包装 ErrLocked 的错误。
+	Unlock() error
 }
 
 // currentPlatform 由各平台实现文件(带各自 build tag)在 init() 中注册。

@@ -10,6 +10,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -258,8 +259,21 @@ func (a *App) ActiveKeystore() keystore.Keystore {
 // "没有凭据"；否则取生效 keystore 的 Name()，HasSecret 反映 store 内是否
 // 已有 secret。Detail / 日志只带错误文本，绝不含凭据值。
 func (a *App) CredentialStatus() domain.CredentialStatus {
+	ks := a.ActiveKeystore()
+	locked := keystoreLocked(ks)
 	store := a.ensureSecrets()
 	if lf := store.LoadFailure(); lf != nil {
+		// 锁定时解封失败是**预期**结果,不是环境坏了:报 locked 而不是
+		// unavailable,UI 才能把"去解锁系统密钥环"和"去修密钥服务"分开。
+		if locked && ks != nil {
+			return domain.CredentialStatus{
+				Backend:   ks.Name(),
+				Reason:    "locked",
+				Detail:    keyringLockedDetail,
+				HasSecret: secretFileExists(a.DBPath),
+				Locked:    true,
+			}
+		}
 		return domain.CredentialStatus{
 			Backend:   "unavailable",
 			Reason:    loadFailureReason(lf),
@@ -267,7 +281,6 @@ func (a *App) CredentialStatus() domain.CredentialStatus {
 			HasSecret: secretFileExists(a.DBPath),
 		}
 	}
-	ks := a.ActiveKeystore()
 	backend := "unavailable"
 	reason := "keystore"
 	detail := ""
@@ -279,13 +292,60 @@ func (a *App) CredentialStatus() domain.CredentialStatus {
 		// 也要透出原因,绝不留下空的不可用说明。
 		detail = "平台 keystore 未注册"
 	}
+	if locked && reason == "" {
+		reason = "locked"
+		detail = keyringLockedDetail
+	}
 	items, err := store.Items()
 	return domain.CredentialStatus{
 		Backend:   backend,
 		Reason:    reason,
 		Detail:    detail,
 		HasSecret: err == nil && len(items) > 0,
+		Locked:    locked,
 	}
+}
+
+// keyringLockedDetail 是锁定态下的稳定说明(错误文本绝不含凭据材料)。
+const keyringLockedDetail = "系统密钥环已锁定，解锁后才能读取已保存的凭据"
+
+// keystoreLocked 询问 keystore 是否处于锁定态。查询失败按"未锁定"处理:
+// 少一条提示总比把 UI 带偏强(通道不可用另有 unavailable 分支兜底)。
+func keystoreLocked(ks keystore.Keystore) bool {
+	if ks == nil {
+		return false
+	}
+	l, err := ks.Locked()
+	if err != nil {
+		return false
+	}
+	return l
+}
+
+// UnlockCredentials 触发系统密钥环的原生解锁对话框(KWallet 钱包解锁框 /
+// gnome-keyring 口令框)并等它结束,随后重新加载 secret store —— 解锁后
+// 原先被 loadFailure 钉死的凭据才能重新读出来。
+//
+// 返回最新状态。用户取消对话框 / 解锁后仍锁定时 st.Locked 仍为 true,并
+// 返回包装 keystore.ErrLocked 的错误,供 handler 映射成 409 unlock_failed。
+func (a *App) UnlockCredentials() (domain.CredentialStatus, error) {
+	ks := a.ActiveKeystore()
+	if ks == nil {
+		return a.CredentialStatus(), nil
+	}
+	if err := ks.Unlock(); err != nil {
+		return a.CredentialStatus(), err
+	}
+	if err := a.Secrets().Reload(); err != nil {
+		// 解锁成功但凭据仍读不出来:把最新状态交回去,错误照样透出(可能
+		// 是 key 不在托管中 / blob 损坏 —— 与解锁无关的另一类问题)。
+		log.Warn("credentials.unlock: 解锁后重新加载凭据失败", "error", err.Error())
+	}
+	st := a.CredentialStatus()
+	if st.Locked {
+		return st, fmt.Errorf("%w: 系统密钥环仍处于锁定状态", keystore.ErrLocked)
+	}
+	return st, nil
 }
 
 // loadFailureReason 把 secret 载入失败归到前端可分派的成因(取值见

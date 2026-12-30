@@ -229,6 +229,8 @@ func registerBackup(g *gin.RouterGroup) {
 func registerCredentials(g *gin.RouterGroup) {
 	g.GET("/credentials/status", handlers.CredentialsStatus)
 	g.POST("/credentials/reset", handlers.CredentialsReset)
+	// 主动唤起系统密钥环的原生解锁对话框(KWallet / gnome-keyring)。
+	g.POST("/credentials/unlock", handlers.CredentialsUnlock)
 }
 
 // 壁纸路由。

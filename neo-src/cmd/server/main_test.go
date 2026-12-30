@@ -52,6 +52,8 @@ func (f *fakeKeystore) Unseal(blob []byte) ([]byte, error) {
 	return append([]byte(nil), blob...), nil
 }
 func (f *fakeKeystore) DeleteMasterKey() error { return nil }
+func (f *fakeKeystore) Locked() (bool, error)  { return false, nil }
+func (f *fakeKeystore) Unlock() error          { return nil }
 
 // unavailableWithGuidance 复刻 linux 后端 unavailable() 的错误结构:
 // 哨兵 + 原因 + §9 指引,验证 bootstrapKeystore 是纯透传而非重写文案。

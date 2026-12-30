@@ -273,6 +273,49 @@ func (s *SecretStorage) LoadFailure() error {
 	return s.loadFailure
 }
 
+// Reload 重新从磁盘加载 secret:清空 cache 与 loadFailure 后重跑构造期的
+// 检测(HasMasterKey → loadV2)。
+//
+// 为什么必须有这条路径:密钥环被锁定时构造出的 SecretStorage 会把
+// loadFailure 钉死在"解封失败"上;用户解锁密钥环之后,盘上 blob 明明
+// 已经能解密了,但 loadFailure 是构造时的快照、不会自己消失,于是凭据
+// 永远读不出来。解锁完成后调一次 Reload 才能让新状态生效。
+//
+// 返回的错误与 NewSecretStorage 记进 loadFailure 的是同一个(调用方拿
+// LoadFailure() 也能读到)。
+func (s *SecretStorage) Reload() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for k, v := range s.secrets {
+		zeroBytes(v)
+		delete(s.secrets, k)
+	}
+	s.loadFailure = nil
+	if s.filePath == "" {
+		return nil // 纯内存模式:无盘可载。
+	}
+	if _, err := os.Stat(s.filePath); err != nil {
+		return nil // 没有 blob = 干净态(与构造时一致)。
+	}
+	has, hasErr := s.ks.HasMasterKey()
+	if hasErr != nil {
+		s.loadFailure = fmt.Errorf("%w: 查询 master key 状态失败: %w",
+			ErrKeystoreUnavailable, hasErr)
+		return s.loadFailure
+	}
+	if !has {
+		s.loadFailure = fmt.Errorf("%w: master key 不在托管中,既有 secret 不可读",
+			ErrKeystoreUnavailable)
+		return s.loadFailure
+	}
+	if err := s.loadV2(); err != nil {
+		s.loadFailure = err
+		return err
+	}
+	return nil
+}
+
 // 内部实现。
 
 // refuseLoadFailedLocked 在载入失败态下拒绝写操作 op,返回包装了

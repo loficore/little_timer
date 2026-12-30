@@ -35,6 +35,7 @@ func setupCredentialsRouter(t *testing.T, a *app.App) *gin.Engine {
 	})
 	r.GET("/api/credentials/status", CredentialsStatus)
 	r.POST("/api/credentials/reset", CredentialsReset)
+	r.POST("/api/credentials/unlock", CredentialsUnlock)
 	return r
 }
 
@@ -281,6 +282,134 @@ func TestCredentialsReset_WithLoadFailurePurgesFile(t *testing.T) {
 	}
 	if len(names) != 0 {
 		t.Errorf("reset 后 Items = %v, want 空", names)
+	}
+}
+
+// ---- locked / unlock ----
+
+// lockedRebuild 用一把「锁定态」的 keystore 重建 App，指向同一份 DB 与
+// secret.db。返回前已完成 Secrets() 构造（构造期就会因为解不开而进入
+// loadFailure），复刻「重启后 KWallet 钱包还锁着」的真实状态。
+func lockedRebuild(t *testing.T, a *app.App, ks keystore.Keystore) *app.App {
+	t.Helper()
+	a2 := app.NewApp(a.Clock, a.Settings, a.SQLite, a.Backup, a.DBPath)
+	a2.Keystore = ks
+	_ = a2.Secrets()
+	return a2
+}
+
+// TestCredentialsStatus_LockedReportsLockedReason 密钥环锁定时：
+//   - 不得报成 backend=unavailable —— 通道是好的，只是锁着；
+//   - reason = "locked"、locked = true，前端才能走「解锁系统密钥环」文案；
+//   - backend 仍是真实 keystore 名（secret-service）。
+func TestCredentialsStatus_LockedReportsLockedReason(t *testing.T) {
+	a, _ := newCredentialsTestApp(t, true)
+	if err := a.Secrets().Store([]byte("webdav_password"), []byte("p")); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+
+	ks := keystoretest.New("secret-service", true).WithLocked(true)
+	a2 := lockedRebuild(t, a, ks)
+	if lf := a2.Secrets().LoadFailure(); lf == nil {
+		t.Fatal("前提不成立：锁定态构造应进入载入失败态，LoadFailure() 却为 nil")
+	}
+
+	w := doJSON(t, setupCredentialsRouter(t, a2), http.MethodGet, "/api/credentials/status", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var st domain.CredentialStatus
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatalf("响不是 CredentialStatus JSON: %v", err)
+	}
+	if !st.Locked {
+		t.Error("locked = false，密钥环明明处于锁定态")
+	}
+	if st.Reason != "locked" {
+		t.Errorf("reason = %q, want locked", st.Reason)
+	}
+	if st.Backend != "secret-service" {
+		t.Errorf("backend = %q, want secret-service（锁定不是 unavailable）", st.Backend)
+	}
+	if st.Detail == "" {
+		t.Error("detail 为空：锁定态也要给出可读原因")
+	}
+	if !st.HasSecret {
+		t.Error("has_secret = false，磁盘上确实还有 secret.db")
+	}
+}
+
+// TestCredentialsUnlock_TriggersAndReloads 解锁接口成功路径：
+// 调 Unlock → Reload 把原先钉死的 loadFailure 清掉 → 返回 locked=false，
+// 且凭据重新读得出来。漏了 Reload 的话，状态会永远停在「锁定」。
+func TestCredentialsUnlock_TriggersAndReloads(t *testing.T) {
+	a, _ := newCredentialsTestApp(t, true)
+	if err := a.Secrets().Store([]byte("webdav_password"), []byte("p")); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+
+	ks := keystoretest.New("secret-service", true).WithLocked(true)
+	a2 := lockedRebuild(t, a, ks)
+
+	w := doJSON(t, setupCredentialsRouter(t, a2), http.MethodPost, "/api/credentials/unlock", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var st domain.CredentialStatus
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatalf("响应不是 CredentialStatus JSON: %v", err)
+	}
+	if st.Locked {
+		t.Error("locked = true，解锁后应为 false")
+	}
+	if st.Reason == "locked" {
+		t.Errorf("reason = %q，解锁后不应再是 locked", st.Reason)
+	}
+	if lf := a2.Secrets().LoadFailure(); lf != nil {
+		t.Errorf("解锁后 LoadFailure() = %v, want nil（Reload 没生效）", lf)
+	}
+	got, err := a2.Secrets().Retrieve([]byte("webdav_password"))
+	if err != nil {
+		t.Fatalf("解锁后 Retrieve: %v", err)
+	}
+	if string(got) != "p" {
+		t.Errorf("Retrieve = %q, want p", got)
+	}
+}
+
+// TestCredentialsUnlock_CancelledReturns409 用户关掉解锁对话框时：
+// 409 + code=unlock_failed（前端按这个 code 走「解锁失败」文案）。
+func TestCredentialsUnlock_CancelledReturns409(t *testing.T) {
+	a, _ := newCredentialsTestApp(t, true)
+	if err := a.Secrets().Store([]byte("webdav_password"), []byte("p")); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+
+	ks := keystoretest.New("secret-service", true).
+		WithLocked(true).
+		WithUnlockErr(fmt.Errorf("%w: 用户取消了系统密钥环解锁", keystore.ErrLocked))
+	a2 := lockedRebuild(t, a, ks)
+
+	w := doJSON(t, setupCredentialsRouter(t, a2), http.MethodPost, "/api/credentials/unlock", nil)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("code = %d, want 409; body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Success bool   `json:"success"`
+		Code    string `json:"code"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("响应不是 JSON: %v", err)
+	}
+	if resp.Success {
+		t.Error("success = true，取消解锁不得报成功")
+	}
+	if resp.Code != "unlock_failed" {
+		t.Errorf("code = %q, want unlock_failed", resp.Code)
+	}
+	if resp.Error == "" {
+		t.Error("error 为空：失败必须给出原因")
 	}
 }
 

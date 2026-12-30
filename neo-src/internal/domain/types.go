@@ -343,19 +343,27 @@ func (b BackupTargetType) String() string {
 // 降级态下取 "unavailable"(此时 Detail 必非空,绝不假装"没有凭据"——见
 // spec §10 Review Focus #2)。
 //
-// Reason 只在 Backend == "unavailable" 时有值,给前端分派可操作文案:
+// Reason 只在 Backend == "unavailable" 或 Locked == true 时有值,给前端分派
+// 可操作文案:
 //   - "keystore" —— 密钥服务坏了(master key 缺失 / 解封失败 / 平台无
 //     keystore),出路是修密钥服务,重新填写凭据无效;
 //   - "format"   —— 磁盘内容不是 v2 envelope(v1 遗留文件 / 未加密文件),
-//     密钥服务本身是好的,出路只有重置凭据。
+//     密钥服务本身是好的,出路只有重置凭据;
+//   - "locked"   —— 密钥环处于锁定态(Linux 上是 KWallet 钱包 /
+//     gnome-keyring login 集合被锁),出路是解锁系统密钥环(会弹桌面自己的
+//     解锁对话框)。此时 Backend 仍是真实 keystore 名,不是 "unavailable"。
 //
-// 两者必须分开:混报成 keystore 会让从 v1 升级的用户被引导去装
+// 三者必须分开:混报成 keystore 会让从 v1 升级的用户被引导去装
 // gnome-keyring / 查 KWallet,而重置才是唯一有效操作。
 type CredentialStatus struct {
-	Backend   string `json:"backend"` // "secret-service" | "android-keystore" | "other" | "unavailable"
-	Reason    string `json:"reason"`  // "" | "keystore" | "format"
+	Backend   string `json:"backend"` // "secret-service" | "android-keystore" | "windows-dpapi" | "file" | "other" | "unavailable"
+	Reason    string `json:"reason"`  // "" | "keystore" | "format" | "locked"
 	Detail    string `json:"detail"`
 	HasSecret bool   `json:"has_secret"`
+	// Locked 报告系统密钥环当前是否锁定。锁定时加密的凭据读不出来 ——
+	// 云同步(WebDAV / S3 备份)不可用,直到用户解锁。目前只有 Linux Secret
+	// Service 会出现 true。
+	Locked bool `json:"locked"`
 }
 
 // ApiAction 是跨层的 UI 触发器。放在这里以便下游包共享该契约；

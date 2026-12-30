@@ -104,6 +104,33 @@ func (linuxStore) DeleteMasterKey() error {
 	return svc.deleteMasterKey()
 }
 
+// Locked 报告默认密钥环(KWallet 的钱包 / gnome-keyring 的 login 集合)
+// 当前是否锁定。锁定时所有凭据都读不出来,要等用户解锁。
+//
+// 没有默认集合(全新会话、从未建过密钥环)不算锁定 —— 那时缺的是 keyring
+// 本身,不是"等用户解锁"。
+func (linuxStore) Locked() (bool, error) {
+	svc, err := dialSecretService()
+	if err != nil {
+		return false, err
+	}
+	return svc.defaultCollectionLocked()
+}
+
+// Unlock 触发桌面自己的解锁对话框并等它关掉。
+//
+// XDG Secret Service 的约定:集合锁定时 Service.Unlock 会交回一个
+// org.freedesktop.Secret.Prompt 对象,调用它的 Prompt() 方法是让 daemon
+// 弹出原生解锁界面的唯一途径(KDE 上即 KWallet 的钱包解锁框)。用户取消
+// 对话框 → 集合仍锁定 → 返回包装 ErrLocked 的错误。
+func (linuxStore) Unlock() error {
+	svc, err := dialSecretService()
+	if err != nil {
+		return err
+	}
+	return svc.unlockDefaultCollection()
+}
+
 // masterKeyBytes 经 D-Bus 取回并校验 master key(缺失 → ErrNotFound)。
 func masterKeyBytes() ([]byte, error) {
 	svc, err := dialSecretService()

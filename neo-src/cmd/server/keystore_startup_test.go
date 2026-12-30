@@ -48,13 +48,15 @@ func (s *startupKeystore) EnsureMasterKey() error {
 }
 
 func (s *startupKeystore) HasMasterKey() (bool, error) { return true, nil }
-func (s *startupKeystore) DeleteMasterKey() error        { s.deleteCalls++; return nil }
+func (s *startupKeystore) DeleteMasterKey() error      { s.deleteCalls++; return nil }
 func (s *startupKeystore) Seal(plaintext []byte) ([]byte, error) {
 	return append([]byte(nil), plaintext...), nil
 }
 func (s *startupKeystore) Unseal(blob []byte) ([]byte, error) {
 	return append([]byte(nil), blob...), nil
 }
+func (s *startupKeystore) Locked() (bool, error) { return false, nil }
+func (s *startupKeystore) Unlock() error         { return nil }
 
 // TestWaitKeystoreReady_SucceedsAfterRetries 桥晚到时必须重试到就绪为止：
 // 安卓的 JNI 桥注册紧跟 nativeInit，bootWails 与它并发。

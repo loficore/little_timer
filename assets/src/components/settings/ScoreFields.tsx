@@ -20,9 +20,7 @@ const CONTEXT_OPTIONS = ["写作", "编码", "沟通", "学习", "杂事", "gene
 /**
  * ScoreFields —— 4 维评分的纯受控字段组。
  *
- * 从 ScoreEditPanel 抽出，供两处复用：
- *  - ScoreEditPanel：独立保存（计划页侧栏），自带冲突横幅；
- *  - TaskEditModal：与标题/备注一起走底部单一「保存」。
+ * 由 TaskEditModal 使用：评分与标题/备注一起走底部单一「保存」。
  * 因此本组件不发请求、不 toast、不渲染保存按钮。
  */
 export function ScoreFields({ value, onChange, testId = "score-fields" }: ScoreFieldsProps) {

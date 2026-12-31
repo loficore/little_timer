@@ -303,12 +303,7 @@
     "priority": "优先级",
     "urgency": "紧急度",
     "energy": "精力",
-    "context": "情境",
-    "save": "保存",
-    "save_success": "评分已保存",
-    "save_fail": "保存失败",
-    "conflict": "版本冲突，已刷新最新数据，请重新编辑后保存",
-    "conflict_refresh_failed": "版本冲突，且刷新最新数据失败：{error}。表单已保留你的修改，请稍后重试"
+    "context": "情境"
   },
   "credentials": {
     "status": "凭据托管",

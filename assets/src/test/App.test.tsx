@@ -300,7 +300,7 @@ describe("App", () => {
     });
 
     it("当前页能力被收回时回退到计时页", async () => {
-      render(<App />);
+      const { rerender } = render(<App />);
 
       fireEvent.click(screen.getByTestId("nav-tasks"));
       await waitFor(() => {
@@ -308,9 +308,10 @@ describe("App", () => {
       });
 
       // 能力在会话中被收回（例如热更新到受限构建）：不应继续渲染待办页。
+      // 用 rerender 保留组件状态（rawPage 仍是 tasks）—— 换一次全新 render
+      // 会让 App 重置回 timer，那样即使没有守卫断言也照样通过。
       mocks.capabilities = { ...mocks.capabilities, tasks: false };
-      cleanup();
-      render(<App />);
+      rerender(<App />);
 
       expect(screen.getByTestId("current-page").textContent).toBe("timer");
       expect(screen.queryByTestId("tasks-page")).toBeNull();

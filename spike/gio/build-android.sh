@@ -18,6 +18,7 @@ export GOTOOLCHAIN=local
 mkdir -p build/android
 go run gioui.org/cmd/gogio@v0.10.3 \
   -target android \
+  -arch arm64 \
   -appid com.littletimer.spike.gio \
   -name gio-widgets \
   -minsdk 23 -targetsdk 33 \

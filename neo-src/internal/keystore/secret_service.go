@@ -115,6 +115,23 @@ func unavailable(reason string) error {
 	return fmt.Errorf("%w: %s; %s", ErrUnavailable, reason, keyringGuidance)
 }
 
+// keyringLockedGuidance 是锁定态的 §9 指引:动作是「解锁」而不是「装服务」,
+// 但无桌面会话时仍要给出能在终端执行的命令(与 cmd/server 的
+// TestCurrentKeystoreUnavailableErrorCarriesGuidance 共用同一段子串)。
+const keyringLockedGuidance = "请在桌面会话解锁登录密钥环(输入该集合的交互口令);" +
+	"无桌面会话时可用 `gnome-keyring-daemon --daemonize --components=secrets` 启动后再解锁。"
+
+// lockedErr —— 统一把锁定态包装成「既链 ErrUnavailable、又链 ErrLocked」的错误。
+//
+// 锁定态的语义是「通道此刻不可用,但用户交互后能恢复」:对只认 ErrUnavailable
+// 的调用方(启动 fail-fast 只认它)保持兼容,新代码仍可用
+// errors.Is(err, ErrLocked) 把「能解锁就有救」与「通道彻底坏了」分开。
+// 指引文案同样必须自带 —— 否则密钥环被锁上的用户只看到一句没有下一步的
+// 「keystore locked」。
+func lockedErr(reason string) error {
+	return fmt.Errorf("%w: %w: %s; %s", ErrUnavailable, ErrLocked, reason, keyringLockedGuidance)
+}
+
 // secretService 是一次性的 D-Bus 客户端句柄(每个 Keystore 方法新建)。
 type secretService struct {
 	conn *dbus.Conn
@@ -367,7 +384,7 @@ func (s *secretService) usableCollection(path dbus.ObjectPath) (dbus.ObjectPath,
 			return "", lerr
 		}
 		if stillLocked {
-			return "", fmt.Errorf("%w: 用户取消了系统密钥环解锁,密钥环仍处于锁定状态", ErrLocked)
+			return "", lockedErr("用户取消了系统密钥环解锁,密钥环仍处于锁定状态")
 		}
 		return path, nil
 	}
@@ -390,7 +407,7 @@ func (s *secretService) runPrompt(prompt dbus.ObjectPath) error {
 		CallWithContext(ctx, promptIface+".Prompt", 0, "")
 	if call.Err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("%w: 等待系统密钥环解锁超时(用户未在对话框中完成解锁)", ErrLocked)
+			return lockedErr("等待系统密钥环解锁超时(用户未在对话框中完成解锁)")
 		}
 		return unavailable("触发系统解锁对话框失败: " + call.Err.Error())
 	}
@@ -536,7 +553,7 @@ func (s *secretService) fetchMasterKey() ([]byte, error) {
 			return nil, err
 		}
 		if !found || locked {
-			return nil, fmt.Errorf("%w: 解锁后仍取不到 master key item", ErrLocked)
+			return nil, lockedErr("解锁后仍取不到 master key item")
 		}
 	}
 	var sec secretStruct
@@ -570,7 +587,7 @@ func (s *secretService) deleteMasterKey() error {
 			return nil
 		}
 		if locked {
-			return fmt.Errorf("%w: 解锁后仍删除不了 master key item", ErrLocked)
+			return lockedErr("解锁后仍删除不了 master key item")
 		}
 	}
 	call := s.conn.Object(secretBusName, item).Call(itemIface+".Delete", 0)

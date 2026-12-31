@@ -38,7 +38,6 @@ vi.mock("../../utils/i18n", () => ({
       "nav.habits": "习惯",
       "nav.stats": "统计",
       "nav.settings": "设置",
-      "plan.nav_label": "计划",
     };
     return translations[key] || key;
   },

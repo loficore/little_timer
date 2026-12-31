@@ -50,16 +50,14 @@ describe("capabilities", () => {
     expect(typeof capabilities.timer).toBe("boolean");
   });
 
-  it("web 构建(window.wails 不存在)tasks / schedule 为 true", () => {
+  it("web 构建(window.wails 不存在)tasks 为 true", () => {
     expect(capabilities.tasks).toBe(true);
-    expect(capabilities.schedule).toBe(true);
   });
 
-  it("window.wails 存在时 tasks / schedule 为 false", async () => {
+  it("window.wails 存在时 tasks 为 false", async () => {
     vi.stubGlobal("window", { ...globalThis.window, wails: {} });
     const mod = await import("../../utils/apiClientSingleton");
     expect(mod.capabilities.tasks).toBe(false);
-    expect(mod.capabilities.schedule).toBe(false);
   });
 
   it("Android 首调返回可排队的代理，方法不是 undefined", async () => {

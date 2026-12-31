@@ -88,8 +88,6 @@ export interface PlatformCapabilities {
   settings: boolean;
   /** 待办任务（创建 / 更新 / 子任务 / 评分）。 */
   tasks: boolean;
-  /** 调度预览与落库。 */
-  schedule: boolean;
   /** 凭据状态查询、重置与锁定。 */
   credentials: boolean;
   /** 壁纸上传 / 列表 / 删除 / 远程拉取。 */
@@ -114,7 +112,6 @@ export const capabilities: PlatformCapabilities = {
   backup: true,
   settings: true,
   tasks: !isAndroid,
-  schedule: !isAndroid,
   credentials: !isAndroid,
   wallpaper: !isAndroid,
 };

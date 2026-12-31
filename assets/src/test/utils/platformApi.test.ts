@@ -20,7 +20,6 @@ describe("platformApi", () => {
     expect(capabilities.timer).toBe(true);
     expect(capabilities.habits).toBe(true);
     expect(capabilities.tasks).toBe(true);
-    expect(capabilities.schedule).toBe(true);
   });
 
   it("UnsupportedOnPlatformError 暴露稳定 name", () => {

@@ -15,7 +15,7 @@ describe(".my-tabs-scroll 横向溢出策略(R6)", () => {
     expect(idx).toBeGreaterThan(-1);
   });
 
-  it("只作用于设置页的滚动变体，不波及 PlanPage 的两 tab", () => {
+  it("只作用于设置页的滚动变体", () => {
     expect(narrow).toContain(".my-tabs.my-tabs-scroll");
     expect(narrow).not.toMatch(/^\s*\.my-tabs\s*\{/m);
   });

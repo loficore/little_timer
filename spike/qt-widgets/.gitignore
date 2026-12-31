@@ -1,1 +1,4 @@
 bin/
+build/
+deployment-settings.json
+*.keystore

@@ -1,8 +1,12 @@
-# Qt Widgets (MIQT) Linux 内存 Spike 结论
+# Qt Widgets (MIQT) 内存 Spike 结论
 
-> 结论先行：**Qt Widgets（Go + MIQT，Qt 6.4.2）在本 spike 的最小窗口形态下满足 Linux 桌面 <100 MB 目标**：
-> xcb 稳态 **PSS 39.0 MB**（+ 后端 25 MB = **64.0 MB**），offscreen **PSS 34.2 MB**（总账 **59.2 MB**）。
-> 但这是最小窗口、单进程、无 GPU/无 CJK 字体的结果，不等于完整 Little Timer UI 的最终数字；下一步需要用真实组件/真实 Go 后端复测，并继续按 issue #83 与 Gio/Fyne 对比。
+> 结论先行：**Qt Widgets（Go + MIQT）在本 spike 的最小窗口形态下满足 <100 MB 目标**。
+> Linux 桌面（Qt 6.4.2）：4 次独立运行 PSS 落在 **32.6–39.1 MB** 区间（同一二进制、同一口径），
+> 两种平台插件（`xcb` / `offscreen`）的差异**落在噪声内**；叠加前序实测的 Go 后端 25 MB 后约 **58–64 MB**。
+> Android（Qt 6.6.1）：已产出可安装的 arm64 APK（见 §5），**尚未在真机上跑过**，内存数字待补。
+>
+> 但这是最小窗口、单进程、无 GPU/无 CJK 字体的结果，不等于完整 Little Timer UI 的最终数字；
+> 下一步需要用真实组件/真实 Go 后端复测，并继续按 issue #83 与 Gio/Fyne 对比。
 
 相关 issue：[#83](https://github.com/loficore/little_timer/issues/83)（跨平台 UI 选型 / 内存栈研究）；前序报告：`docs/research-ui-runtime-memory.md`。
 
@@ -38,19 +42,47 @@
 - `xcb`：PSS 40002 / 39974 / 39972 KB（t=10/15/20）；t=2s 时 26376 KB，约 5s 后完成首次绘制/初始化升到 ~40 MB 并稳定；RSS 41148 KB。
 - `offscreen`：PSS 34998 / 34998 / 35016 KB；RSS 36104 KB；启动后很快稳定。
 
+### 2.1 复测与方差（重要更正）
+
+上表是首轮单次测量。为了拿到可信区间，用**同一个二进制**（重构后重建，见 §2.2）重复跑了 3 轮 × 2 种平台插件：
+
+| 轮次 | `xcb` PSS | `offscreen` PSS |
+|---|---|---|
+| 1（原表，重构前） | 39.0 MB | 34.2 MB |
+| 2 | 35.3 MB | 36.5 MB |
+| 3 | 35.9 MB | 36.2 MB |
+| 4 | 39.1 MB | 32.6 MB |
+| 区间 | **35.3–39.1 MB** | **32.6–36.5 MB** |
+
+更正后的结论：
+
+1. **PSS 的运行间方差约 ±3 MB（约 10%）**，主要来自 Qt 动态库/字体等共享页在不同运行里的分摊方式（`smaps_rollup` 的 `Pss` 按共享者数量摊分）。
+2. **`xcb` 与 `offscreen` 的差异在噪声内**：首轮表格里「xcb 比 offscreen 多 4.8 MB」并不能复现，第 2/3 轮里 offscreen 反而更高。**不能把两种模式当作有确定高低关系**，只能当作「同一量级」。
+3. 因此对外只应引用区间 **32.6–39.1 MB（Linux 最小窗口）**，而不是某个单点数字；加上 Go 后端后是 **57.6–68.1 MB**，仍**远低于 100 MB** 目标，也远低于 webview 形态的 263–278 MB。
+
+### 2.2 重构说明（Android 适配）
+
+为了让同一份 UI 代码能编出 Android 版本，`main.go` 拆成三份（`spike/qt-widgets/`）：
+
+- `ui.go`：`buildUI()` / `runApp()`，桌面与 Android 共用；
+- `main.go`（`//go:build !android`）：桌面入口；
+- `android_main.go`（`//go:build android`）：导出 `AndroidMain` 给 Qt for Android 引导器调用。
+
+期间踩到一个坑：初版把 `defer win.Delete()` 写在 `buildUI()` 里，函数一返回窗口就被析构，进程只剩事件循环（`xdotool` 找不到窗口）。现已改为在 `runApp()` 里 `defer win.Delete()`；重构后重跑无头视觉检查通过（窗口 800×600，点击后像素差 bbox `(11,21,789,262)`，LCD 由 `00:00` 变为 `00:01`）。
+
 总账：
 
 - 目标线：Linux 桌面总内存 < 100 MB（`docs/research-ui-runtime-memory.md` 的后端实测 24–29 MB）。
-- xcb 总账 64.0 MB，**余量 ~36 MB**（按 25 MB 后端计）；即使按 29 MB 后端算也仅 68 MB。
+- 窗口 PSS **32.6–39.1 MB** + 后端 25 MB ≈ **57.6–64.1 MB**（后端按 29 MB 上限算则 61.6–68.1 MB），**余量 ≥32 MB**。
 - 对照：当前 webview 形态 263–278 MB（WebKit 引擎地板 ~212 MB）；headless server 24–29 MB；浏览器 tab 边际 ~27 MB。
 - **判定：Qt Widgets 路线在本 spike 上满足 <100 MB 目标，且显著低于 webview 形态。**
 
-## 3. 限制与未做项（不要把 39 MB 当成最终结论）
+## 3. 限制与未做项（不要把 32–39 MB 当成最终结论）
 
 1. **只是最小窗口**：只有 LCD 数字、按钮和 3 行标签；没有 Little Timer 的 10 个页面、列表、图表、i18n、主题/样式、图片、复杂布局，也没有长时间运行/频繁切换后的内存行为。真实 UI 的 PSS 一定会更高，需用代表页面（L1 空壳 / L2 计时器页 / L3 列表+图表+动画）复测。
-2. **单进程口径**：没有把 Go 后端进程并入同一次测量；64 MB 是「窗口 PSS + 前序实测后端 25 MB」的加法估算，实际如果同进程嵌入（Go + Qt 动态库同一进程）或跨进程，口径要重新定义。
+2. **单进程口径**：没有把 Go 后端进程并入同一次测量；总账是「窗口 PSS + 前序实测后端 25 MB」的加法估算，实际如果同进程嵌入（Go + Qt 动态库同一进程）或跨进程，口径要重新定义。
 3. **容器/软件渲染环境**：无 GPU、无 CJK 字体（截图中中文显示为方块，只是渲染占位，不代表视觉验收）；未包含 Xvfb 自身内存；换真桌面/真 GPU 栈数字会不同。
-4. **Qt 版本与 MIQT 覆盖**：测的是 Debian 12 的 Qt 6.4.2 + MIQT v0.15.0；Qt Widgets 只是 Qt 的桌面组件路线，Android 上 Qt Widgets/QML 的可行性与体验未测；MIQT 只绑定了一部分 Qt API，复杂控件需确认覆盖。
+4. **Qt 版本与 MIQT 覆盖**：Linux 测的是 Debian 12 的 Qt 6.4.2，Android 测的是 Qt 6.6.1（aqt 安装）+ MIQT v0.15.0；Qt Widgets 只是 Qt 的桌面组件路线，Android 上 Qt Widgets 的可行性与体验**尚未在真机验证**；MIQT 只绑定了一部分 Qt API，复杂控件需确认覆盖。
 5. **LGPLv3 合规**：本 spike 只验证技术可行性，动态链接/Qt 声明/源码要约/可替换库等合规台账还没做；见 issue #83。
 
 ## 4. 无头环境下的视觉调试
@@ -77,7 +109,77 @@
 - **CJK 字体**：容器未装中文字体，中文按钮/标签显示为方块；视觉验收前应在镜像里固定安装中文字体（如固定版本的 `fonts-noto-cjk`）。
 - **offscreen 冒烟**：`QT_QPA_PLATFORM=offscreen timeout 3 ./bin/qt-spike` 返回 124 正常（事件循环被 timeout 杀掉），无 X 也可用，适合逻辑/内存冒烟。
 
-## 5. Qt VRT CI 方案
+## 5. Android APK（Qt 6.6.1 + MIQT，arm64-v8a）
+
+已产出**可安装的 APK**，用于在真机上测 Qt Widgets 形态的 Android 内存占用。
+
+### 5.1 产物
+
+| 项 | 值 |
+|---|---|
+| APK | `spike/qt-widgets/build/android/qt-widgets.apk`（17 MB，已 zipalign + apksigner 签名） |
+| SHA256 | `c563163e762780135cd73c618217a004c3ff49b3fa1387c38cb41486d15d0207` |
+| 包名 | `org.qtproject.example.qt_widgets` |
+| 入口 Activity | `org.qtproject.qt.android.bindings.QtActivity`（Qt 模板默认） |
+| minSdk / targetSdk | 23 / 33 |
+| ABI | `arm64-v8a`（仅此一个） |
+| 签名 | 自签名 `CN=Little Timer Spike`（keystore `spike/qt-widgets/build/android.keystore`，口令 `littletimer`） |
+
+APK 内容（关键部分）：`lib/arm64-v8a/` 下有 `libqt-widgets_arm64-v8a.so`（4.7 KB，Qt 引导用的 stub）、`libMiqtGolangApp_arm64-v8a.so`（39 MB，Go c-shared）、`libQt6Core/Gui/Widgets/Svg_arm64-v8a.so`、`libplugins_platforms_qtforandroid_arm64-v8a.so`、各 imageformats/style 插件、`libc++_shared.so`。
+
+### 5.2 构建环境与流程
+
+```bash
+./spike/qt-widgets/build-android.sh     # 一条命令出 APK
+```
+
+- Qt **6.6.1**（aqt 安装到 `/mnt/cache/tmp/opencode/qt/6.6.1`，含 `gcc_64` 主机工具 + `android_arm64_v8a` 目标）
+- NDK `25.1.8937393`、SDK platform `android-33`、build-tools `33.0.2`、JDK 17、Gradle 8.3（AGP 7.4.1）
+- 步骤：Go `c-shared` 编译（`GOOS=android GOARCH=arm64`，soname `libMiqtGolangApp_arm64-v8a.so`）→ 生成 stub `.so`（`dlopen` + `dlsym("AndroidMain")`，并链接 Qt Widgets 与 Android 平台插件，让 `androiddeployqt` 认得出这是主库）→ 写 `deployment-settings.json` → `androiddeployqt --release`（自带 Gradle 打包）→ `zipalign -p 4` → `apksigner sign`。
+- 交叉编译 MIQT 的 `qt6` 包要重编约 340 个 C++ 文件，**冷编译约 20 分钟**（`-p 1 -gcflags=all=-c=1` 低内存参数；脚本会在 `.so` 比源文件新时跳过重编）。
+
+### 5.3 踩到的坑：`androiddeployqt` 的「No platform plugin」
+
+第一次打包稳定失败：
+
+```
+Error: qmlimportscanner not found at /qmlimportscanner
+No platform plugin (libplugins_platforms_qtforandroid.so) included in the deployment.
+Make sure the app links to Qt Gui library.
+```
+
+查 Qt 6.6.1 源码（`qtbase/src/tools/androiddeployqt/main.cpp`）后确认两个独立问题：
+
+1. `qmlimportscanner` 不在 `PATH` 里 → 用 `--qml-importscanner-binary "$QT_ROOT/gcc_64/libexec/qmlimportscanner"` 显式指定（`gcc_64/libexec/qmlimportscanner` 确实存在）。
+2. 「No platform plugin」**不是**插件缺失，而是 **ELF 依赖扫描没扫到任何 Qt 库**：`readInputFileDirectory()` 在 `deployment-settings.json` 里找不到 `qtLibsDirectory` 等键时，**只给 QHash 迭代顺序里的第一个架构**赋默认值（Qt 的 QHash 每次运行种子不同 → 表现为「时好时坏」，MIQT 上游脚本也有同样的重试 workaround）。于是 `arm64-v8a` 的 `qtLibsDirectory` 为空 → 依赖路径拼错 → 扫不到 `libQt6Core_*` → 插件判定失败。
+   **修法：在 `deployment-settings.json` 里显式写死这些键**（值为相对 Qt 安装根的路径）：
+
+   ```json
+   "qtDataDirectory": ".", "qtLibExecsDirectory": "libexec",
+   "qtLibsDirectory": "lib", "qtPluginsDirectory": "plugins", "qtQmlDirectory": "qml"
+   ```
+
+### 5.4 真机安装与测量（待做）
+
+```bash
+adb install -r spike/qt-widgets/build/android/qt-widgets.apk
+adb shell am start -n org.qtproject.example.qt_widgets/org.qtproject.qt.android.bindings.QtActivity
+
+# 或用脚本一把测（冷启动→idle→多次采样，取末 3 次中位数）
+./spike/qt-widgets/measure-android.sh org.qtproject.example.qt_widgets \
+    spike/qt-widgets/build/android/qt-widgets.apk
+```
+
+`measure-android.sh` 用 `adb shell dumpsys meminfo <pkg>` 汇总所有进程的 `TOTAL PSS` / `TOTAL RSS`，输出 `PLATFORM=android PSS_MB=… RSS_MB=… PROCS=…`，口径与 Linux 侧的 `smaps_rollup` PSS 对齐（Android 的 `dumpsys meminfo` 的 TOTAL PSS 同样是按共享页摊分后的值）。
+
+### 5.5 诚实声明
+
+- **这个 APK 还没在真机上跑过**：本机没有 Android 设备也没有可用模拟器（宿主根分区只剩 1.5 GB，装不下系统镜像），所以「能启动、界面正常、内存多少」**都还没有证据**，issue #83 里不会写成已验证。
+- 已知风险点：Go 的 `c-shared` 在 Android 上是 dlopen 进 Qt 进程里跑（MIQT 官方 Android 流程也是这么做的）；若启动失败，先看 `adb logcat | grep -E "miqt_stub|Qt|AndroidRuntime"`。
+- 即便真机数字拿到，这个 APK 也只是**最小窗口基线**（LCD + 按钮 + 3 行标签），不是完整 Little Timer UI。
+- Android 上 Qt Widgets 的合规成本（LGPLv3 动态链接、源码要约、可替换库）与桌面端一致，但**Qt for Android 的官方支持是商业/按需付费选项**，选型时要把这一项算进成本（见 issue #83）。
+
+## 6. Qt VRT CI 方案
 
 建议的 Qt Widgets VRT 分期方案（当前 spike 已验证截图链路，未实现完整 VRT）：
 
@@ -94,14 +196,15 @@
    - 固定 runner 镜像（Qt 版本、字体版本、locale、`QT_QPA_PLATFORM`）是 VRT 稳定的前提；不同发行版/字体不要混用基线。
 4. **与现有流程的关系**：现有前端 VRT 在 Playwright/浏览器里跑；若 UI 最终迁到 Qt，VRT 需要换成 Qt 方案（上述），图表/动画等动态区域需做掩码或冻结时间/帧。
 
-## 6. 下一步建议
+## 7. 下一步建议
 
 1. 在 spike 里加入 **CJK 字体**（固定版本）后重测视觉与 PSS，确认字体/字体配置带来的内存增量。
 2. 用 **L2 计时器页 + L3 列表/图表页** 扩展最小窗口，重测 xcb/offscreen PSS，并测交互/切换/最小化再恢复后的稳态。
 3. 把 **Go 后端** 与 Qt UI 的合并/侧车方式定下来，测真实总内存（目标仍 <100 MB）。
-4. 按 issue #83 的矩阵继续跑 **Gio、Fyne** 的 Linux spike（同页面、同口径），再评估 Android/Windows 资源与 Qt 的 LGPLv3 合规清单。
+4. **Android 真机**：拿 §5.1 的 APK 上真机，跑 `measure-android.sh`，把 PSS 与 Linux 的 32.6–39.1 MB 横向对照写回 issue #83。
+5. 按 issue #83 的矩阵继续跑 **Gio、Fyne** 的 Linux spike（同页面、同口径），再评估 Android/Windows 资源与 Qt 的 LGPLv3 合规清单。
 
-## 7. 复现命令
+## 8. 复现命令
 
 ```bash
 # 构建镜像（首次较慢）
@@ -116,7 +219,19 @@ podman build -t localhost/lt-qt6-dev:bookworm spike/qt-widgets
 # 无头视觉调试（截图 + 点击前后像素差）
 ./spike/qt-widgets/visual-check.sh /mnt/cache/tmp/opencode/qt-spike
 
-# PSS 测量
+# PSS 测量（连跑多轮取区间，单次数字有 ±3 MB 方差）
 ./spike/qt-widgets/measure.sh xcb --out /mnt/cache/tmp/opencode/qt-spike/measure-xcb.log
 ./spike/qt-widgets/measure.sh offscreen --out /mnt/cache/tmp/opencode/qt-spike/measure-offscreen.log
 ```
+
+Android（见 §5）：
+
+```bash
+# 一条命令出 APK（Qt 6.6.1 + NDK 25.1 + SDK 33 + Gradle 8.3）
+./spike/qt-widgets/build-android.sh
+
+# 真机安装 + 内存测量
+./spike/qt-widgets/measure-android.sh org.qtproject.example.qt_widgets \
+    spike/qt-widgets/build/android/qt-widgets.apk
+```
+

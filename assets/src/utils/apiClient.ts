@@ -796,7 +796,7 @@ export class APIClient implements PlatformApi {
      *  优先 If-Match header(ETag 风格,handler 优先级 > body)。
      *  body 仍然带 version,作为 fallback 满足中间件的 body-peek 探测。
      *  409 由后端返回 `{"code":"version_conflict"}`,此处统一抛 VersionConflictError
-     *  供上层 (ScoreEditPanel) 做有界重试或冲突横幅。
+     *  供上层(任务编辑弹窗等)处理冲突。
      */
     async patchTaskScores(id: number, body: TaskScoresPatch): Promise<TaskDTO> {
         const { version, ...fields } = body;

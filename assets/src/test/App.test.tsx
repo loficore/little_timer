@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
     backup: true,
     settings: true,
     tasks: true,
-    schedule: true,
     credentials: true,
     wallpaper: true,
   } as PlatformCapabilities,
@@ -91,16 +90,16 @@ vi.mock("../HabitsPage", () => ({
   ),
 }));
 
+vi.mock("../TasksPage", () => ({
+  TasksPage: () => <div data-testid="tasks-page">Tasks</div>,
+}));
+
 vi.mock("../Stats", () => ({
   StatsPage: ({ onBackClick }: { onBackClick?: () => void }) => (
     <div data-testid="stats-page">
       <button onClick={onBackClick}>Back</button>
     </div>
   ),
-}));
-
-vi.mock("../PlanPage", () => ({
-  PlanPage: () => <div data-testid="plan-page">Plan</div>,
 }));
 
 vi.mock("../Settings", () => ({
@@ -156,7 +155,6 @@ describe("App", () => {
       backup: true,
       settings: true,
       tasks: true,
-      schedule: true,
       credentials: true,
       wallpaper: true,
     };
@@ -283,46 +281,40 @@ describe("App", () => {
   });
 
   describe("平台能力", () => {
-    it("默认停在计时页，不渲染 Plan", () => {
+    it("默认停在计时页", () => {
       render(<App />);
 
       expect(screen.getByTestId("current-page").textContent).toBe("timer");
-      expect(screen.queryByTestId("plan-page")).toBeNull();
     });
 
-    it("支持调度时底栏保留 Plan 入口", () => {
-      render(<App />);
-
-      expect(screen.getByTestId("nav-plan")).toBeTruthy();
-    });
-
-    it("不支持调度时底栏隐藏 Plan 入口", () => {
-      mocks.capabilities = { ...mocks.capabilities, schedule: false };
+    it("底栏不再提供计划入口", () => {
       render(<App />);
 
       expect(screen.queryByTestId("nav-plan")).toBeNull();
       // 其余入口照常。
       expect(screen.getByTestId("nav-timer")).toBeTruthy();
       expect(screen.getByTestId("nav-habits")).toBeTruthy();
+      expect(screen.getByTestId("nav-tasks")).toBeTruthy();
       expect(screen.getByTestId("nav-stats")).toBeTruthy();
       expect(screen.getByTestId("nav-settings")).toBeTruthy();
     });
 
     it("当前页能力被收回时回退到计时页", async () => {
-      render(<App />);
+      const { rerender } = render(<App />);
 
-      fireEvent.click(screen.getByTestId("nav-plan"));
+      fireEvent.click(screen.getByTestId("nav-tasks"));
       await waitFor(() => {
-        expect(screen.getByTestId("current-page").textContent).toBe("plan");
+        expect(screen.getByTestId("current-page").textContent).toBe("tasks");
       });
 
-      // 能力在会话中被收回（例如热更新到受限构建）：不应继续渲染 Plan。
-      mocks.capabilities = { ...mocks.capabilities, schedule: false };
-      cleanup();
-      render(<App />);
+      // 能力在会话中被收回（例如热更新到受限构建）：不应继续渲染待办页。
+      // 用 rerender 保留组件状态（rawPage 仍是 tasks）—— 换一次全新 render
+      // 会让 App 重置回 timer，那样即使没有守卫断言也照样通过。
+      mocks.capabilities = { ...mocks.capabilities, tasks: false };
+      rerender(<App />);
 
       expect(screen.getByTestId("current-page").textContent).toBe("timer");
-      expect(screen.queryByTestId("plan-page")).toBeNull();
+      expect(screen.queryByTestId("tasks-page")).toBeNull();
     });
   });
 

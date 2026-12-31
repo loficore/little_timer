@@ -303,34 +303,7 @@
     "priority": "优先级",
     "urgency": "紧急度",
     "energy": "精力",
-    "context": "情境",
-    "save": "保存",
-    "save_success": "评分已保存",
-    "save_fail": "保存失败",
-    "conflict": "版本冲突，已刷新最新数据，请重新编辑后保存",
-    "conflict_refresh_failed": "版本冲突，且刷新最新数据失败：{error}。表单已保留你的修改，请稍后重试"
-  },
-  "plan": {
-    "title": "计划",
-    "nav_label": "计划",
-    "nav_label_short": "计划"
-  },
-  "schedule": {
-    "run": "运行调度",
-    "applyAll": "全部应用",
-    "empty": "暂无任务",
-    "conflict": "版本冲突 — 已重新拉取最新数据，请重新预览后再应用",
-    "no_version": "找不到任务 {id} 的当前版本，请先刷新任务列表",
-    "tasks": "任务评分",
-    "prev_day": "前一天",
-    "next_day": "后一天",
-    "summary": "已排 {placed} · 待排 {unscheduled}",
-    "edit_block": "调整时间块",
-    "block_start": "开始时间",
-    "block_end": "结束时间",
-    "block_invalid": "结束时间必须晚于开始时间",
-    "block_remove": "移除排程",
-    "edit": "编辑"
+    "context": "情境"
   },
   "credentials": {
     "status": "凭据托管",

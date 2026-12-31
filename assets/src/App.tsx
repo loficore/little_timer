@@ -5,7 +5,6 @@ import { HabitsPage } from "./HabitsPage";
 import { SettingsPage } from "./Settings.tsx";
 import { StatsPage } from "./Stats.tsx";
 import { TasksPage } from "./TasksPage";
-import { PlanPage } from "./PlanPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ToastContainer, showToast } from "./components/common/Toast";
 import { KeystoreUnlockModal } from "./components/settings/KeystoreUnlockModal";
@@ -15,9 +14,9 @@ import { useCredentialStatus } from "./hooks/useCredentialStatus";
 import { resolveWallpaperUrl } from "./utils/constants";
 import { t } from "./utils/i18n";
 import { capabilities, type PlatformCapabilities } from "./utils/platformApi";
-import { TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, CalendarIcon, CheckIconComponent } from "./utils/icons";
+import { TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, CheckIconComponent } from "./utils/icons";
 
-type Page = "timer" | "habits" | "tasks" | "plan" | "stats" | "settings";
+type Page = "timer" | "habits" | "tasks" | "stats" | "settings";
 
 /**
  * 页面 → 能力字段。当前页能力被收回时回退 timer，避免渲染不可用的页面。
@@ -26,7 +25,6 @@ const PAGE_CAPABILITY: Record<Page, keyof PlatformCapabilities> = {
   timer: "timer",
   habits: "habits",
   tasks: "tasks",
-  plan: "schedule",
   stats: "habits",
   settings: "settings",
 };
@@ -232,7 +230,6 @@ export const App = () => {
               <StatsPage onBackClick={() => navigateTo("timer")} />
             )}
             {page === "tasks" && <TasksPage />}
-            {page === "plan" && <PlanPage />}
             {page === "settings" && (
               <SettingsPage
                 onBackClick={() => navigateTo("timer")}
@@ -289,18 +286,6 @@ export const App = () => {
           >
             <CheckIconComponent className="h-5 w-5" />
             <span className="btm-nav-label">{t("tasks.nav_label_short")}</span>
-          </button>
-        )}
-        {capabilities.schedule && (
-          <button
-            type="button"
-            data-testid="nav-plan"
-            aria-current={page === "plan" ? "page" : undefined}
-            className={`my-bottom-nav-item ${page === "plan" ? "active" : ""}`}
-            onClick={() => navigateTo("plan")}
-          >
-            <CalendarIcon className="h-5 w-5" />
-            <span className="btm-nav-label">{t("plan.nav_label_short")}</span>
           </button>
         )}
       </nav>

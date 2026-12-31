@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
     backup: true,
     settings: true,
     tasks: false,
-    schedule: false,
     credentials: false,
     wallpaper: false,
   } as PlatformCapabilities,
@@ -39,7 +38,6 @@ vi.mock("../../utils/i18n", () => ({
       "nav.habits": "习惯",
       "nav.stats": "统计",
       "nav.settings": "设置",
-      "plan.nav_label": "计划",
     };
     return translations[key] || key;
   },
@@ -58,7 +56,6 @@ describe("Sidebar 组件", () => {
       backup: true,
       settings: true,
       tasks: true,
-      schedule: true,
       credentials: true,
       wallpaper: true,
     };
@@ -97,21 +94,14 @@ describe("Sidebar 组件", () => {
     expect(nav).toBeTruthy();
   });
 
-  it("设备不支持调度时隐藏 Plan 入口", () => {
-    mocks.capabilities = { ...mocks.capabilities, schedule: false };
+  it("不再展示计划入口，其余入口照常", () => {
     render(<Sidebar currentPage="timer" onNavigate={mockOnNavigate} />);
 
     expect(screen.queryByTestId("nav-plan")).toBeNull();
-    // 其余入口照常。
     expect(screen.getByTestId("nav-timer")).toBeTruthy();
     expect(screen.getByTestId("nav-habits")).toBeTruthy();
+    expect(screen.getByTestId("nav-tasks")).toBeTruthy();
     expect(screen.getByTestId("nav-stats")).toBeTruthy();
     expect(screen.getByTestId("nav-settings")).toBeTruthy();
-  });
-
-  it("支持调度时保留 Plan 入口", () => {
-    render(<Sidebar currentPage="timer" onNavigate={mockOnNavigate} />);
-
-    expect(screen.getByTestId("nav-plan")).toBeTruthy();
   });
 });

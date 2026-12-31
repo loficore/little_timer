@@ -213,6 +213,69 @@ func TestStart_ConvergesFinishedNotReset(t *testing.T) {
 	}
 }
 
+// TestTimerStart_PassesTaskID 验证 StartInput.TaskID 透传到
+// CreateTimerSession，并落到新建的 timer_session 行。
+func TestTimerStart_PassesTaskID(t *testing.T) {
+	rt := newFakeRuntime(domain.StopwatchMode)
+	o := New(rt)
+	taskID := int64(42)
+
+	res, err := o.Start(StartInput{TaskID: &taskID})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(rt.store.created) != 1 {
+		t.Fatalf("created = %d, want 1", len(rt.store.created))
+	}
+	if rt.store.created[0].taskID == nil || *rt.store.created[0].taskID != taskID {
+		t.Errorf("created taskID = %v, want %d", rt.store.created[0].taskID, taskID)
+	}
+	row, err := rt.store.GetTimerSessionByID(res.SessionID)
+	if err != nil {
+		t.Fatalf("GetTimerSessionByID: %v", err)
+	}
+	if row.TaskID == nil || *row.TaskID != taskID {
+		t.Errorf("persisted task_id = %v, want %d", row.TaskID, taskID)
+	}
+}
+
+// TestTimerStart_ResumePreservesTaskID 验证恢复暂停中的同一 session 时
+// 不新建、不改写原 task_id（即使 StartInput 带了另一个 TaskID）。
+func TestTimerStart_ResumePreservesTaskID(t *testing.T) {
+	rt := newFakeRuntime(domain.StopwatchMode)
+	oldTask := int64(7)
+	oldID := rt.store.seed(storage.TimerSessionRow{
+		Mode:               "stopwatch",
+		IsPaused:           true,
+		ElapsedSeconds:     10,
+		PausedTotalSeconds: 5,
+		PauseStartedAt:     ptrInt64(100),
+		WorkDuration:       1500,
+		TaskID:             &oldTask,
+	})
+	rt.SetSessionID(&oldID)
+	o := New(rt)
+
+	newTask := int64(99)
+	res, err := o.Start(StartInput{TaskID: &newTask})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(rt.store.created) != 0 {
+		t.Errorf("created = %d, want 0 (resume must not create)", len(rt.store.created))
+	}
+	if res.SessionID != oldID {
+		t.Errorf("session id = %d, want old %d", res.SessionID, oldID)
+	}
+	row, err := rt.store.GetTimerSessionByID(oldID)
+	if err != nil {
+		t.Fatalf("GetTimerSessionByID: %v", err)
+	}
+	if row.TaskID == nil || *row.TaskID != oldTask {
+		t.Errorf("task_id after resume = %v, want unchanged %d", row.TaskID, oldTask)
+	}
+}
+
 // withHabit 返回带 habit 指针的副本。
 func withHabit(row storage.TimerSessionRow, habitID *int64) storage.TimerSessionRow {
 	row.HabitID = habitID

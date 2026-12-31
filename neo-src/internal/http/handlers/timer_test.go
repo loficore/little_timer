@@ -731,6 +731,93 @@ func TestTimer_UpdateConfig_InvalidJSON(t *testing.T) {
 	}
 }
 
+// TestTimerStart_AssociatesTask 先建 task，再用 StartInput{TaskID} 启动计时；
+// 持久化的 timer_session 行 task_id 等于该任务 id，且任务状态不被自动修改。
+func TestTimerStart_AssociatesTask(t *testing.T) {
+	a := newTestApp(t)
+	taskID, err := a.SQLite.Tasks().CreateTask("Focus task", "manual")
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	a.Lock()
+	res, err := a.Timer.Start(timer.StartInput{TaskID: &taskID})
+	a.Unlock()
+	if err != nil {
+		t.Fatalf("timer.Start: %v", err)
+	}
+
+	row, err := a.SQLite.Timers().GetTimerSessionByID(res.SessionID)
+	if err != nil {
+		t.Fatalf("GetTimerSessionByID: %v", err)
+	}
+	if row.TaskID == nil || *row.TaskID != taskID {
+		t.Errorf("task_id = %v, want %d", row.TaskID, taskID)
+	}
+
+	task, _, err := a.SQLite.Tasks().GetTask(taskID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if task.Status != domain.TaskStatusInbox {
+		t.Errorf("task status = %q, want unchanged inbox", task.Status)
+	}
+}
+
+// TestTimerStart_InvalidTaskID 不存在的 task_id 走 HTTP 返回 400，且不落库。
+func TestTimerStart_InvalidTaskID(t *testing.T) {
+	a := newTestApp(t)
+	r := setupTestRouter(t, a)
+
+	body := bytes.NewBufferString(`{"task_id": 999999}`)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/start", body)
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/start invalid task: code = %d, want 400, body = %s", w.Code, w.Body.String())
+	}
+	a.RLock()
+	sessionID := a.CurrentTimerSessionID
+	a.RUnlock()
+	if sessionID != nil {
+		t.Errorf("session created despite invalid task id: %d", *sessionID)
+	}
+}
+
+// TestTimerHTTPStart_PassesTaskID 验证 HTTP POST /api/start 透传 task_id。
+func TestTimerHTTPStart_PassesTaskID(t *testing.T) {
+	a := newTestApp(t)
+	r := setupTestRouter(t, a)
+	taskID, err := a.SQLite.Tasks().CreateTask("HTTP task", "manual")
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	body := bytes.NewBufferString(`{"task_id": ` + itoa(taskID) + `}`)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/start", body)
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/start: code = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response not JSON: %v", err)
+	}
+	sessionID := int64(got["session_id"].(float64))
+	row, err := a.SQLite.Timers().GetTimerSessionByID(sessionID)
+	if err != nil {
+		t.Fatalf("GetTimerSessionByID: %v", err)
+	}
+	if row.TaskID == nil || *row.TaskID != taskID {
+		t.Errorf("task_id = %v, want %d", row.TaskID, taskID)
+	}
+}
+
 // startTimerSessionLocked 经 timer.Operations 建立活动 session 并启动时钟。
 // 调用方必须已经持有 App 写锁。
 func startTimerSessionLocked(t *testing.T, a *app.App, habitID *int64, workDuration int64) int64 {

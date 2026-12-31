@@ -194,7 +194,7 @@ export function SchedulePage() {
                     data-testid={`edit-task-${task.id}`}
                     onClick={() => setEditingId(isEditing ? null : task.id)}
                   >
-                    {isEditing ? t("button.cancel") : t("aigtd.action_edit")}
+                    {isEditing ? t("button.cancel") : t("schedule.edit")}
                   </button>
                   {isEditing && (
                     <div className="mt-2">

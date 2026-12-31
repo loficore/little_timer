@@ -1,4 +1,4 @@
-import type { TaskDTO } from "../../types/aigtd";
+import type { TaskDTO } from "../../types/tasks";
 import type { TimelineTask } from "./types";
 
 /** 把 `YYYY-MM-DD` + 本地时区解析成当天 00:00 的 unix 秒。 */
@@ -30,7 +30,7 @@ export function tasksScheduledOnDate(tasks: TaskDTO[], date: string): TimelineTa
     )
     .map((t) => ({
       id: t.id,
-      title: t.title || t.raw_text || `#${t.id}`,
+      title: t.title || `#${t.id}`,
       priority_score: t.priority_score,
       scheduled_start: t.scheduled_start as number,
       scheduled_end: t.scheduled_end as number,

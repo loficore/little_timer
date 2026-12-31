@@ -163,6 +163,13 @@ func (k *androidKeystore) DeleteMasterKey() error {
 	return err
 }
 
+// Locked 恒 (false, nil):Android Keystore 的硬件主密钥在设备解锁后
+// 即可用,没有需要应用触发的钱包解锁对话框。
+func (k *androidKeystore) Locked() (bool, error) { return false, nil }
+
+// Unlock 为 no-op:Android Keystore 没有"锁"这个概念。
+func (k *androidKeystore) Unlock() error { return nil }
+
 // connected 报告传输是否可达(桥未注册时所有操作短路)。
 func (k *androidKeystore) connected() bool {
 	return k.bridge != nil && k.bridge.reachable()

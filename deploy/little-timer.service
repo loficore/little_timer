@@ -1,0 +1,8 @@
+[Unit]
+Description=Little Timer HTTP server
+After=network-online.target
+[Service]
+ExecStart=/var/lofibass_ssd/code/go/little_timer/neo-src/bin/server serve --http-only --host 127.0.0.1 --port 8081 --db-path /home/lofibass/.config/little_timer/little_timer.db --keystore file --key-file /home/lofibass/.config/little_timer/keystore.key --cors-origin http://127.0.0.1:8081
+Restart=on-failure
+[Install]
+WantedBy=default.target

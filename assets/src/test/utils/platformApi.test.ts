@@ -24,9 +24,9 @@ describe("platformApi", () => {
   });
 
   it("UnsupportedOnPlatformError 暴露稳定 name", () => {
-    const err = new UnsupportedOnPlatformError("AIGTD");
+    const err = new UnsupportedOnPlatformError("待办");
     expect(err.name).toBe("UnsupportedOnPlatformError");
-    expect(err.message).toContain("AIGTD");
+    expect(err.message).toContain("待办");
   });
 
   it("APIClient 满足 PlatformApi", () => {

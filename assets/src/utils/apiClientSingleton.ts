@@ -12,8 +12,6 @@
  * 能力表：`capabilities` 由 `platformApi.ts` 在模块加载时算好，
  * 这里原样转出。必须保持为模块级常量，不能做成 getAPIClient() 实例属性，
  * 因为 Wails 客户端 Proxy 会把任意属性读取包装成恒 truthy 的函数。
- * `supportsDailySweep` 是 `capabilities.dailySweep` 的兼容别名，
- * 保留给既有调用点（Settings / PlanPage），新增代码请直接用 capabilities。
  */
 
 import { APIClient } from "./apiClient";
@@ -21,9 +19,6 @@ import { DEFAULT_API_URL } from "../utils/constants";
 import { capabilities, isAndroid } from "./platformApi";
 import type { PlatformApi } from "./platformApi";
 import type { TimerState, Settings } from "../types/api";
-
-/** 每日梳理能力（GitHub issue #41 的绑定补齐），兼容既有调用点。 */
-export const supportsDailySweep = capabilities.dailySweep;
 
 export { capabilities };
 

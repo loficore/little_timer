@@ -9,12 +9,13 @@
 // D-Bus 协议细节见 secret_service.go,包文档见 keystore.go。
 //
 // master key 仅在调用栈内存中短暂存在;本包无任何日志输出,key 不落日志。
+//
+// 进程内加解密与 master key 校验( sealBlob / unsealBlob / decodeMasterKey )
+// 放在无 build tag 的 keystore_aes.go,与文件后端共用。
 
 package keystore
 
 import (
-	"fmt"
-
 	"little-timer/internal/crypto"
 )
 
@@ -103,6 +104,33 @@ func (linuxStore) DeleteMasterKey() error {
 	return svc.deleteMasterKey()
 }
 
+// Locked 报告默认密钥环(KWallet 的钱包 / gnome-keyring 的 login 集合)
+// 当前是否锁定。锁定时所有凭据都读不出来,要等用户解锁。
+//
+// 没有默认集合(全新会话、从未建过密钥环)不算锁定 —— 那时缺的是 keyring
+// 本身,不是"等用户解锁"。
+func (linuxStore) Locked() (bool, error) {
+	svc, err := dialSecretService()
+	if err != nil {
+		return false, err
+	}
+	return svc.defaultCollectionLocked()
+}
+
+// Unlock 触发桌面自己的解锁对话框并等它关掉。
+//
+// XDG Secret Service 的约定:集合锁定时 Service.Unlock 会交回一个
+// org.freedesktop.Secret.Prompt 对象,调用它的 Prompt() 方法是让 daemon
+// 弹出原生解锁界面的唯一途径(KDE 上即 KWallet 的钱包解锁框)。用户取消
+// 对话框 → 集合仍锁定 → 返回包装 ErrLocked 的错误。
+func (linuxStore) Unlock() error {
+	svc, err := dialSecretService()
+	if err != nil {
+		return err
+	}
+	return svc.unlockDefaultCollection()
+}
+
 // masterKeyBytes 经 D-Bus 取回并校验 master key(缺失 → ErrNotFound)。
 func masterKeyBytes() ([]byte, error) {
 	svc, err := dialSecretService()
@@ -117,32 +145,4 @@ func masterKeyBytes() ([]byte, error) {
 		return nil, err
 	}
 	return key, nil
-}
-
-// sealBlob 用 AES-256-GCM 加密(key 必须 32B,nonce 由 crypto 包生成)。
-func sealBlob(plaintext, key []byte) ([]byte, error) {
-	blob, err := crypto.Encrypt(plaintext, key, crypto.GenerateNonce())
-	if err != nil {
-		return nil, fmt.Errorf("%w: seal 加密失败: %v", ErrUnseal, err)
-	}
-	return blob, nil
-}
-
-// unsealBlob 解密 Seal 产物;GCM 认证失败/blob 过短均映射为 ErrUnseal。
-func unsealBlob(blob, key []byte) ([]byte, error) {
-	plaintext, err := crypto.Decrypt(blob, key)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnseal, err)
-	}
-	return plaintext, nil
-}
-
-// decodeMasterKey 校验取回的 master key 长度。异常长度说明密钥环被外部
-// 重置/污染,按 ErrUnseal 报(所有历史 blob 将不可解)。
-func decodeMasterKey(raw []byte) error {
-	if len(raw) != crypto.AES256GCMKeySize {
-		return fmt.Errorf("%w: master key 应为 %d 字节,实际 %d 字节(密钥环可能已被重置)",
-			ErrUnseal, crypto.AES256GCMKeySize, len(raw))
-	}
-	return nil
 }

@@ -19,15 +19,15 @@ type storeAdapter struct {
 func (s storeAdapter) DB() *sql.DB { return s.sqlite.DB() }
 
 func (s storeAdapter) ListTasks(status string, parentID *int64, limit, offset int) ([]domain.TaskRow, error) {
-	return s.sqlite.AITasks().ListTasks(status, parentID, limit, offset)
+	return s.sqlite.Tasks().ListTasks(status, parentID, limit, offset)
 }
 
 func (s storeAdapter) GetTaskVersion(id int64) (int64, error) {
-	return s.sqlite.AITasks().GetTaskVersion(id)
+	return s.sqlite.Tasks().GetTaskVersion(id)
 }
 
 func (s storeAdapter) UpdateTaskTx(tx *sql.Tx, id int64, fields storage.TaskUpdateFields, version int64) error {
-	return s.sqlite.AITasks().UpdateTaskTx(tx, id, fields, version)
+	return s.sqlite.Tasks().UpdateTaskTx(tx, id, fields, version)
 }
 
 func newOps(t *testing.T) (*Operations, storeAdapter) {
@@ -47,7 +47,7 @@ func newOps(t *testing.T) (*Operations, storeAdapter) {
 // createTask 建一条带评分的顶层 task(经 storage 直接写,模拟前端数据)。
 func createTask(t *testing.T, store storeAdapter, title string, estMin int) int64 {
 	t.Helper()
-	id, err := store.sqlite.AITasks().CreateTask(title, "manual")
+	id, err := store.sqlite.Tasks().CreateTask(title, "manual")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -55,7 +55,7 @@ func createTask(t *testing.T, store storeAdapter, title string, estMin int) int6
 	est := int64(estMin)
 	p, u, e := 5, 3, 2
 	tag := "general"
-	if err := store.sqlite.AITasks().UpdateTask(id, storage.TaskUpdateFields{
+	if err := store.sqlite.Tasks().UpdateTask(id, storage.TaskUpdateFields{
 		Title: &title2, Notes: &notes, Status: &status, EstimatedMinutes: &est,
 		PriorityScore: &p, UrgencyScore: &u, EnergyRequired: &e, ContextTag: &tag,
 	}, 0); err != nil {
@@ -103,7 +103,7 @@ func TestApply_AllOrNothingOnConflict(t *testing.T) {
 	}
 	// 把 B 的 version 顶一档,使 stale version=0 必冲突。
 	bt := "B2"
-	if err := store.sqlite.AITasks().UpdateTask(taskB, storage.TaskUpdateFields{Title: &bt}, 1); err != nil {
+	if err := store.sqlite.Tasks().UpdateTask(taskB, storage.TaskUpdateFields{Title: &bt}, 1); err != nil {
 		t.Fatalf("bump B: %v", err)
 	}
 

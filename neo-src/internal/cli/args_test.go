@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"runtime"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 // TestDefaultsLinux 确认 Linux/BSD/macOS 默认是 http-only。
@@ -103,6 +105,105 @@ func TestSubcommandServeWorks(t *testing.T) {
 	}
 	if got.Port != 7777 {
 		t.Errorf("Port = %d, want 7777", got.Port)
+	}
+}
+
+// TestServeFlags_Keystore 确认 --keystore / --key-file 原样解析进 ServeOptions。
+func TestServeFlags_Keystore(t *testing.T) {
+	var got *ServeOptions
+	root := NewRootCmd(func(opts *ServeOptions) error {
+		got = opts
+		return nil
+	})
+
+	root.SetArgs([]string{"--keystore", "file", "--key-file", "/tmp/k"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got == nil {
+		t.Fatal("callback never invoked")
+	}
+	if got.Keystore != "file" {
+		t.Errorf("Keystore = %q, want %q", got.Keystore, "file")
+	}
+	if got.KeyFile != "/tmp/k" {
+		t.Errorf("KeyFile = %q, want %q", got.KeyFile, "/tmp/k")
+	}
+}
+
+// TestServeFlags_KeystoreDefaults 确认不传 flag 时默认 Keystore 为 "auto"、
+// KeyFile 为空（由 server 侧推导与 DB 同目录的默认路径）。
+func TestServeFlags_KeystoreDefaults(t *testing.T) {
+	var got *ServeOptions
+	root := NewRootCmd(func(opts *ServeOptions) error {
+		got = opts
+		return nil
+	})
+
+	root.SetArgs([]string{"--http-only"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got == nil {
+		t.Fatal("callback never invoked")
+	}
+	if got.Keystore != "auto" {
+		t.Errorf("Keystore = %q, want %q", got.Keystore, "auto")
+	}
+	if got.KeyFile != "" {
+		t.Errorf("KeyFile = %q, want empty", got.KeyFile)
+	}
+}
+
+// TestServeFlags_Host 确认 --host 原样解析进 ServeOptions，且默认绑回环。
+//
+// 任务库是本机私人数据：默认绑 0.0.0.0 会把它暴露到局域网与 VPN，
+// 所以默认值必须是 127.0.0.1。
+func TestServeFlags_Host(t *testing.T) {
+	newRoot := func(got **ServeOptions) *cobra.Command {
+		return NewRootCmd(func(opts *ServeOptions) error {
+			*got = opts
+			return nil
+		})
+	}
+
+	// 默认值：只绑回环。
+	var got *ServeOptions
+	root := newRoot(&got)
+	root.SetArgs([]string{"--http-only"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got == nil {
+		t.Fatal("callback never invoked")
+	}
+	if got.Host != DefaultHost {
+		t.Errorf("Host = %q, want %q", got.Host, DefaultHost)
+	}
+	if got.Host == "0.0.0.0" || got.Host == "" {
+		t.Errorf("Host = %q, 不应默认监听所有网卡", got.Host)
+	}
+
+	// 显式传参：原样生效。
+	got = nil
+	root = newRoot(&got)
+	root.SetArgs([]string{"--http-only", "--host", "0.0.0.0"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got == nil {
+		t.Fatal("callback never invoked")
+	}
+	if got.Host != "0.0.0.0" {
+		t.Errorf("Host = %q, want %q", got.Host, "0.0.0.0")
 	}
 }
 

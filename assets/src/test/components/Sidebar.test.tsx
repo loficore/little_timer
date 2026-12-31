@@ -10,10 +10,8 @@ const mocks = vi.hoisted(() => ({
     settings: true,
     tasks: false,
     schedule: false,
-    llmSettings: false,
     credentials: false,
     wallpaper: false,
-    dailySweep: false,
   } as PlatformCapabilities,
 }));
 
@@ -27,7 +25,6 @@ vi.mock("../../utils/apiClientSingleton", () => ({
   get capabilities() {
     return mocks.capabilities;
   },
-  supportsDailySweep: false,
   // Sidebar 底部的版本号来自 /api/version；导航测试不关心具体值。
   getAPIClient: () => ({
     getVersion: () =>
@@ -42,7 +39,6 @@ vi.mock("../../utils/i18n", () => ({
       "nav.habits": "习惯",
       "nav.stats": "统计",
       "nav.settings": "设置",
-      "aigtd.nav_label": "AI 任务",
       "plan.nav_label": "计划",
     };
     return translations[key] || key;
@@ -63,10 +59,8 @@ describe("Sidebar 组件", () => {
       settings: true,
       tasks: true,
       schedule: true,
-      llmSettings: true,
       credentials: true,
       wallpaper: true,
-      dailySweep: true,
     };
   });
 
@@ -103,11 +97,10 @@ describe("Sidebar 组件", () => {
     expect(nav).toBeTruthy();
   });
 
-  it("设备不支持任务与调度时隐藏 AIGTD / Plan 入口", () => {
-    mocks.capabilities = { ...mocks.capabilities, tasks: false, schedule: false };
+  it("设备不支持调度时隐藏 Plan 入口", () => {
+    mocks.capabilities = { ...mocks.capabilities, schedule: false };
     render(<Sidebar currentPage="timer" onNavigate={mockOnNavigate} />);
 
-    expect(screen.queryByTestId("nav-aigtd")).toBeNull();
     expect(screen.queryByTestId("nav-plan")).toBeNull();
     // 其余入口照常。
     expect(screen.getByTestId("nav-timer")).toBeTruthy();
@@ -116,10 +109,9 @@ describe("Sidebar 组件", () => {
     expect(screen.getByTestId("nav-settings")).toBeTruthy();
   });
 
-  it("支持任务与调度时保留 AIGTD / Plan 入口", () => {
+  it("支持调度时保留 Plan 入口", () => {
     render(<Sidebar currentPage="timer" onNavigate={mockOnNavigate} />);
 
-    expect(screen.getByTestId("nav-aigtd")).toBeTruthy();
     expect(screen.getByTestId("nav-plan")).toBeTruthy();
   });
 });

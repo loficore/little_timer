@@ -19,11 +19,11 @@ import (
 // TestSettings_FullRoundTrip 用非默认值贯穿 SettingsConfig + BackupConfig
 // 的每个持久化列，走完 Save → Close → Open → Load 全循环。
 //
-// 范围说明：只有在 v8 SQLite schema 中有列的字段才能干净往返。没有列的
-// 字段（EnableFileLogging、LogDir、MaxFileSize、MaxFileCount、Auth）由
+// 范围说明：只有在 SQLite schema 中有列的字段才能干净往返。没有列的
+// 字段（EnableFileLogging、LogDir、MaxFileSize、MaxFileCount）由
 // parseSettingsFromJSON 在内存中填充，但不被 SaveSettings 持久化，因此
-// 不参与下面的比较。BackupConfig 经由独立的 saveBackupConfigToDB 路径
-// 持久化，那条路径确实覆盖完整字段集。
+// 不参与下面的比较。Auth 与 BackupConfig 分别经 settings 行与
+// saveBackupConfigToDB 路径持久化。
 func TestSettings_FullRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "roundtrip.db")

@@ -278,12 +278,20 @@ func SessionCreate(c *gin.Context) {
 	a := appFromCtx(c)
 
 	var req struct {
-		HabitID         int64 `json:"habit_id"`
-		DurationSeconds int64 `json:"duration_seconds"`
-		Count           int64 `json:"count"`
+		HabitID         int64  `json:"habit_id"`
+		DurationSeconds int64  `json:"duration_seconds"`
+		Count           int64  `json:"count"`
+		TaskID          *int64 `json:"task_id,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Invalid JSON"})
+		return
+	}
+	// sessions 表（每日习惯统计）没有 task_id 列，无法保存任务关联；
+	// 关联任务的入口是计时会话（timer_sessions.task_id）。这里显式拒绝
+	// 带 task_id 的请求，避免返回成功却静默丢字段。
+	if req.TaskID != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Habit sessions cannot be linked to a task"})
 		return
 	}
 
@@ -364,6 +372,7 @@ func TimerSessionCreate(c *gin.Context) {
 
 	var req struct {
 		HabitID      *int64 `json:"habit_id,omitempty"`
+		TaskID       *int64 `json:"task_id,omitempty"`
 		Mode         string `json:"mode,omitempty"`
 		WorkDuration int64  `json:"work_duration,omitempty"`
 		RestDuration int64  `json:"rest_duration,omitempty"`
@@ -373,6 +382,12 @@ func TimerSessionCreate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Invalid JSON"})
 		return
 	}
+	if req.TaskID != nil {
+		if _, _, err := a.SQLite.Tasks().GetTask(*req.TaskID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Task not found"})
+			return
+		}
+	}
 	if req.WorkDuration == 0 {
 		req.WorkDuration = 25 * 60
 	}
@@ -380,7 +395,7 @@ func TimerSessionCreate(c *gin.Context) {
 		req.Mode = "stopwatch"
 	}
 
-	id, err := a.Habits.CreateTimerSession(req.HabitID, req.Mode, req.WorkDuration, req.RestDuration, req.LoopCount)
+	id, err := a.Habits.CreateTimerSession(req.HabitID, req.TaskID, req.Mode, req.WorkDuration, req.RestDuration, req.LoopCount)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "Failed to create timer session"})
 		return
@@ -388,10 +403,25 @@ func TimerSessionCreate(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": id})
 }
 
-// TimerSessionList 返回 `?id=N` 对应的 session；未给 id 时返回活动
-// （未结束）session。
+// TimerSessionList 返回 `?id=N` 对应的 session；`?task_id=N` 时按任务
+// 过滤并返回数组（按 started_at DESC）；两者都未给时返回活动（未结束）
+// session。
 func TimerSessionList(c *gin.Context) {
 	a := appFromCtx(c)
+	if taskStr := c.Query("task_id"); taskStr != "" {
+		taskID, err := strconv.ParseInt(taskStr, 10, 64)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Invalid task_id"})
+			return
+		}
+		rows, err := a.Habits.ListTimerSessionsByTask(taskID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "Failed to get timer sessions"})
+			return
+		}
+		c.JSON(http.StatusOK, rows)
+		return
+	}
 	var id *int64
 	if idStr := c.Query("id"); idStr != "" {
 		v, err := strconv.ParseInt(idStr, 10, 64)

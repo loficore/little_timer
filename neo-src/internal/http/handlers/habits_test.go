@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"little-timer/internal/domain"
 	"little-timer/internal/http/app"
 )
 
@@ -886,6 +887,172 @@ func TestHandleTimerSessionList_NotFound(t *testing.T) {
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("code = %d, want 404", w.Code)
+	}
+}
+
+func TestTimerSessionList_FilterByTask(t *testing.T) {
+	a := newTestApp(t)
+	gin.SetMode(gin.TestMode)
+
+	taskA, err := a.SQLite.Tasks().CreateTask("Task A", "manual")
+	if err != nil {
+		t.Fatalf("create task A: %v", err)
+	}
+	taskB, err := a.SQLite.Tasks().CreateTask("Task B", "manual")
+	if err != nil {
+		t.Fatalf("create task B: %v", err)
+	}
+
+	post := func(taskID int64) int64 {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/timer-sessions",
+			strings.NewReader(`{"mode":"stopwatch","work_duration":600,"task_id":`+itoa(taskID)+`}`))
+		c.Set("app", a)
+		TimerSessionCreate(c)
+		if w.Code != http.StatusOK {
+			t.Fatalf("create timer session: code = %d, body = %s", w.Code, w.Body.String())
+		}
+		var created map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+			t.Fatalf("decode create response: %v", err)
+		}
+		return int64(created["id"].(float64))
+	}
+
+	idA1 := post(taskA)
+	idA2 := post(taskA)
+	idB := post(taskB)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/timer-sessions?task_id="+itoa(taskA), nil)
+	c.Set("app", a)
+	TimerSessionList(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("response not JSON array: %v (%s)", err, w.Body.String())
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2 (task A only), body = %s", len(rows), w.Body.String())
+	}
+	seen := map[int64]bool{}
+	for _, row := range rows {
+		if row["task_id"] == nil || int64(row["task_id"].(float64)) != taskA {
+			t.Errorf("row task_id = %v, want %d", row["task_id"], taskA)
+		}
+		seen[int64(row["id"].(float64))] = true
+	}
+	if !seen[idA1] || !seen[idA2] {
+		t.Errorf("rows %v missing expected sessions %d/%d", seen, idA1, idA2)
+	}
+	if seen[idB] {
+		t.Errorf("task B session %d leaked into task A filter", idB)
+	}
+}
+
+func TestHandleTimerSessionCreate_InvalidTaskID(t *testing.T) {
+	a := newTestApp(t)
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/timer-sessions",
+		strings.NewReader(`{"mode":"stopwatch","task_id":999999}`))
+	c.Set("app", a)
+
+	TimerSessionCreate(c)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("code = %d, want 400, body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleSessionCreate_RejectsTaskID(t *testing.T) {
+	a := newTestApp(t)
+	setID := newHabitSetID(t, a, "RejectTask")
+	habitID := newHabitID(t, a, setID, "RejectTaskHabit")
+	taskID, err := a.SQLite.Tasks().CreateTask("Valid task", "manual")
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/sessions",
+		strings.NewReader(`{"habit_id":`+itoa(habitID)+`,"duration_seconds":300,"count":1,"task_id":`+itoa(taskID)+`}`))
+	c.Set("app", a)
+
+	SessionCreate(c)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("code = %d, want 400, body = %s", w.Code, w.Body.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response not JSON: %v", err)
+	}
+	if got["success"] != false {
+		t.Errorf("success = %v, want false", got["success"])
+	}
+
+	todayStr := domain.TodayString(a.Settings.Config().Basic.Timezone)
+	rows, err := a.SQLite.Timers().ListSessionsByDate(todayStr, 100, 0)
+	if err != nil {
+		t.Fatalf("ListSessionsByDate: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Errorf("sessions rows = %d, want 0 (rejected request must not persist)", len(rows))
+	}
+}
+
+func TestHandleSessionCreate_WithoutTaskID_Persists(t *testing.T) {
+	a := newTestApp(t)
+	setID := newHabitSetID(t, a, "NoTask")
+	habitID := newHabitID(t, a, setID, "NoTaskHabit")
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/sessions",
+		strings.NewReader(`{"habit_id":`+itoa(habitID)+`,"duration_seconds":420,"count":1}`))
+	c.Set("app", a)
+
+	SessionCreate(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, want 200, body = %s", w.Code, w.Body.String())
+	}
+	todayStr := domain.TodayString(a.Settings.Config().Basic.Timezone)
+	rows, err := a.SQLite.Timers().ListSessionsByDate(todayStr, 100, 0)
+	if err != nil {
+		t.Fatalf("ListSessionsByDate: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("sessions rows = %d, want 1", len(rows))
+	}
+	if rows[0].DurationSeconds != 420 {
+		t.Errorf("duration_seconds = %d, want 420", rows[0].DurationSeconds)
+	}
+}
+
+func TestHandleTimerSessionList_InvalidTaskIDQuery(t *testing.T) {
+	a := newTestApp(t)
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/timer-sessions?task_id=abc", nil)
+	c.Set("app", a)
+
+	TimerSessionList(c)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("code = %d, want 400, body = %s", w.Code, w.Body.String())
 	}
 }
 

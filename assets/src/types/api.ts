@@ -385,6 +385,8 @@ export interface TimerStartOptions {
   restDuration?: number;
   /** 循环次数 */
   loopCount?: number;
+  /** 关联的待办任务 ID（透传为请求体的 task_id） */
+  taskId?: number;
 }
 
 /**
@@ -417,6 +419,14 @@ export interface CredentialStatus {
   detail: string;
   /** secret store 内是否已有凭据。 */
   has_secret: boolean;
+  /**
+   * 系统密钥环（Linux 上为 XDG Secret Service / KWallet）当前是否处于锁定状态。
+   *
+   * 为 true 时加密凭据读不出来，云同步（WebDAV / S3 备份）不可用，
+   * 此时 `reason` 为 `"locked"`。调用 `POST /api/credentials/unlock` 可触发
+   * 桌面原生解锁对话框，成功后该字段回到 false。
+   */
+  locked?: boolean;
 }
 
 /**

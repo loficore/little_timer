@@ -37,18 +37,18 @@ func TestToSubtaskDTO_ExposesVersion(t *testing.T) {
 // 卡片上也无法展开编辑。
 func TestTaskList_IncludesSubtasks(t *testing.T) {
 	a := newTestApp(t)
-	taskID, err := a.SQLite.AITasks().CreateTask("写周报", "manual")
+	taskID, err := a.SQLite.Tasks().CreateTask("写周报", "manual")
 	if err != nil {
 		t.Fatalf("CreateTask: %v", err)
 	}
-	subID, err := a.SQLite.AITasks().CreateSubtask(taskID, "列大纲", 25, nil, 0)
+	subID, err := a.SQLite.Tasks().CreateSubtask(taskID, "列大纲", 25, nil, 0)
 	if err != nil {
 		t.Fatalf("CreateSubtask: %v", err)
 	}
 	// 改一次子任务，把它的 version 顶到 1 —— 列表必须透出这个值，
 	// 否则前端拿 0 去 PATCH 会稳定 409。
 	done := domain.SubtaskStatusDone
-	if err := a.SQLite.AITasks().UpdateSubtask(subID, storage.SubtaskUpdateFields{Status: &done}, 0); err != nil {
+	if err := a.SQLite.Tasks().UpdateSubtask(subID, storage.SubtaskUpdateFields{Status: &done}, 0); err != nil {
 		t.Fatalf("UpdateSubtask: %v", err)
 	}
 

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/preact";
 import { useScheduler } from "../../hooks/useScheduler";
 import { VersionConflictError } from "../../utils/apiClient";
-import type { SchedulerPlan, SchedulerPlacement, TaskDTO } from "../../types/aigtd";
+import type { SchedulerPlan, SchedulerPlacement, TaskDTO } from "../../types/tasks";
 
 const mocks = vi.hoisted(() => ({
   runSchedulePreview: vi.fn(),
@@ -29,7 +29,6 @@ function makeTask(overrides: Partial<TaskDTO> = {}): TaskDTO {
     id: 1,
     title: "t",
     status: "active",
-    ai_status: "done",
     pinned: false,
     estimated_minutes: 30,
     order_index: 0,

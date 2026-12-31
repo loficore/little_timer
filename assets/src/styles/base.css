@@ -146,6 +146,11 @@
     overflow: hidden;
   }
 
+  /* 图片壁纸加载中/加载失败时露出的底色：引用主题变量，切主题即时跟随。 */
+  html.has-wallpaper {
+    background-color: var(--bg-primary);
+  }
+
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue",
       Helvetica, Arial, "Noto Sans SC", "Microsoft YaHei", "微软雅黑", sans-serif;

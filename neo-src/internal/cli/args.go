@@ -24,18 +24,20 @@ import (
 	"github.com/spf13/cobra"
 
 	"little-timer/internal/app"
+	"little-timer/internal/mcp"
 )
 
 // ServeOptions 是供主入口（cmd/server/main.go）消费的解析结果 struct。
 // 每当 serve 被调用（显式子命令或隐式根 RunE）时由根命令的
 // PersistentFlags 填充。
 type ServeOptions struct {
-	HTTPOnly          bool
-	Port              int
-	DBPath            string
-	CORSOrigin        string
-	AIGtdTestPrompt   string // 调试用:启动时把 LLM 响应设为固定 JSON(覆盖 aigtd 包)
-	AIGtdTestFailWith int    // 调试用:启动时让 worker 把每个 job 标 ErrRetryable(模拟 5xx)
+	HTTPOnly   bool
+	Host       string
+	Port       int
+	DBPath     string
+	CORSOrigin string
+	Keystore   string // master key 托管后端:auto | secret-service | file
+	KeyFile    string // --keystore file 的 master key 文件路径;空则由 DB 路径推导
 }
 
 // ServeFunc 是用户要启动 server 时 CLI 调用的回调。CLI 对存储和 HTTP
@@ -45,6 +47,15 @@ type ServeFunc func(*ServeOptions) error
 
 // DefaultPort 是默认的 HTTP 监听端口。
 const DefaultPort = 8080
+
+// DefaultHost 是默认的 HTTP 监听地址。
+//
+// 默认只绑回环：任务库是本机私人数据，绑到 0.0.0.0 会把它暴露到
+// 局域网与 VPN 网段。需要对外暴露时显式传 `--host 0.0.0.0`。
+const DefaultHost = "127.0.0.1"
+
+// defaultKeystore 是 --keystore 的默认值:跟随平台原生密钥托管。
+const defaultKeystore = "auto"
 
 func defaultDBPath() string {
 	dir, err := os.UserConfigDir()
@@ -74,9 +85,11 @@ func defaultHTTPOnly() bool {
 func NewRootCmd(serveFn ServeFunc) *cobra.Command {
 	opts := &ServeOptions{
 		HTTPOnly:   defaultHTTPOnly(),
+		Host:       DefaultHost,
 		Port:       DefaultPort,
 		DBPath:     defaultDBPath(),
 		CORSOrigin: "*",
+		Keystore:   defaultKeystore,
 	}
 
 	root := &cobra.Command{
@@ -104,6 +117,7 @@ func NewRootCmd(serveFn ServeFunc) *cobra.Command {
 	root.AddCommand(newServeCmd(opts, serveFn))
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newBackupCmd())
+	root.AddCommand(newMCPCmd(mcp.RunStdioProxy))
 
 	return root
 }
@@ -117,16 +131,18 @@ func addServeFlags(cmd *cobra.Command, opts *ServeOptions) {
 		"Run HTTP server only (skip webview window)")
 	cmd.PersistentFlags().Bool("webview", !opts.HTTPOnly,
 		"Run with webview window (opposite of --http-only; mutually exclusive with --http-only)")
+	cmd.PersistentFlags().StringVar(&opts.Host, "host", opts.Host,
+		"HTTP bind address (default 127.0.0.1; use 0.0.0.0 to listen on all interfaces)")
 	cmd.PersistentFlags().IntVar(&opts.Port, "port", opts.Port,
 		"HTTP port to listen on")
 	cmd.PersistentFlags().StringVar(&opts.DBPath, "db-path", opts.DBPath,
 		"SQLite database file path")
 	cmd.PersistentFlags().StringVar(&opts.CORSOrigin, "cors-origin", opts.CORSOrigin,
 		"Access-Control-Allow-Origin value")
-	cmd.PersistentFlags().StringVar(&opts.AIGtdTestPrompt, "aigtd-test-prompt", "",
-		"DEBUG: fixed LLM response JSON to inject into AI GTD worker at startup")
-	cmd.PersistentFlags().IntVar(&opts.AIGtdTestFailWith, "aigtd-test-fail-with", 0,
-		"DEBUG: when non-zero, worker returns ErrRetryable for every job (simulates 5xx)")
+	cmd.PersistentFlags().StringVar(&opts.Keystore, "keystore", opts.Keystore,
+		"Master key backend: auto | secret-service | file")
+	cmd.PersistentFlags().StringVar(&opts.KeyFile, "key-file", opts.KeyFile,
+		"Master key file path for --keystore file (default: keystore.key next to --db-path)")
 }
 
 // resolveHTTPOnly 把互斥的 --http-only / --webview flag 折叠为单个
@@ -150,8 +166,8 @@ func resolveHTTPOnly(cmd *cobra.Command, opts *ServeOptions) error {
 // 然后交给调用方提供的回调。回调为 nil（测试模式）时只打印摘要并干净退出。
 func invokeServe(fn ServeFunc, cmd *cobra.Command, opts *ServeOptions) error {
 	fmt.Fprintf(cmd.OutOrStdout(),
-		"serve: http-only=%v port=%d db-path=%q cors-origin=%q\n",
-		opts.HTTPOnly, opts.Port, opts.DBPath, opts.CORSOrigin,
+		"serve: http-only=%v host=%q port=%d db-path=%q cors-origin=%q keystore=%q key-file=%q\n",
+		opts.HTTPOnly, opts.Host, opts.Port, opts.DBPath, opts.CORSOrigin, opts.Keystore, opts.KeyFile,
 	)
 	if fn == nil {
 		return nil

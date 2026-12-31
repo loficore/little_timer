@@ -35,7 +35,7 @@ func TestPatchScores_RangeValidation(t *testing.T) {
 			case "energy_required":
 				patch.EnergyRequired = &v
 			}
-			_, _, err := ops.PatchScores(id, patch, getRow(t, ops, id).Version)
+			_, err := ops.PatchScores(id, patch, getRow(t, ops, id).Version)
 			var oe *ScoreRangeError
 			if !errors.As(err, &oe) {
 				t.Fatalf("err=%v, want ScoreRangeError", err)
@@ -50,31 +50,28 @@ func TestPatchScores_RangeValidation(t *testing.T) {
 	}
 }
 
-// TestPatchScores_ContextTagFallback：非枚举 context_tag → general + warning。
+// TestPatchScores_ContextTagFallback：非枚举 context_tag → general。
 func TestPatchScores_ContextTagFallback(t *testing.T) {
 	ops := New(newStore(t))
 	id := mustCreate(t, ops, "t")
 
 	tag := "写代码"
-	row, warning, err := ops.PatchScores(id, ScoresPatch{ContextTag: &tag}, getRow(t, ops, id).Version)
+	row, err := ops.PatchScores(id, ScoresPatch{ContextTag: &tag}, getRow(t, ops, id).Version)
 	if err != nil {
 		t.Fatalf("patch scores: %v", err)
 	}
 	if row.ContextTag != "general" {
 		t.Errorf("context_tag=%q, want general", row.ContextTag)
 	}
-	if warning == "" {
-		t.Error("非枚举 context_tag 应产生 warning")
-	}
 
-	// 合法值不该有 warning。
+	// 合法值原样保留。
 	ok := "编码"
-	row, warning, err = ops.PatchScores(id, ScoresPatch{ContextTag: &ok}, row.Version)
+	row, err = ops.PatchScores(id, ScoresPatch{ContextTag: &ok}, row.Version)
 	if err != nil {
 		t.Fatalf("patch scores: %v", err)
 	}
-	if row.ContextTag != "编码" || warning != "" {
-		t.Errorf("context_tag=%q warning=%q, want 编码 / 空", row.ContextTag, warning)
+	if row.ContextTag != "编码" {
+		t.Errorf("context_tag=%q, want 编码", row.ContextTag)
 	}
 }
 
@@ -84,7 +81,7 @@ func TestPatchScores_VersionConflict(t *testing.T) {
 	id := mustCreate(t, ops, "t")
 
 	p := 4
-	_, _, err := ops.PatchScores(id, ScoresPatch{PriorityScore: &p}, 99)
+	_, err := ops.PatchScores(id, ScoresPatch{PriorityScore: &p}, 99)
 	if !errors.Is(err, ErrVersionConflict) {
 		t.Fatalf("err=%v, want ErrVersionConflict", err)
 	}
@@ -96,7 +93,7 @@ func TestPatchScores_PartialFields(t *testing.T) {
 	id := mustCreate(t, ops, "t")
 
 	p := 5
-	row, _, err := ops.PatchScores(id, ScoresPatch{PriorityScore: &p}, getRow(t, ops, id).Version)
+	row, err := ops.PatchScores(id, ScoresPatch{PriorityScore: &p}, getRow(t, ops, id).Version)
 	if err != nil {
 		t.Fatalf("patch: %v", err)
 	}

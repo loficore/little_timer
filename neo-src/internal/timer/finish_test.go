@@ -56,6 +56,36 @@ func TestFinish_SuccessWritesDailySession(t *testing.T) {
 	}
 }
 
+func TestFinish_RetainsFinishedSessionWithElapsed(t *testing.T) {
+	rt := newFakeRuntime(domain.StopwatchMode)
+	id := rt.store.seed(storage.TimerSessionRow{
+		Mode:         "stopwatch",
+		IsRunning:    true,
+		WorkDuration: 1500,
+	})
+	rt.SetSessionID(&id)
+	startClockWithElapsed(rt, 5)
+	o := New(rt)
+
+	res, err := o.Finish()
+	if err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
+	if len(rt.store.deleted) != 0 {
+		t.Fatalf("deleted sessions = %v, want none (finished session must stay for stats)", rt.store.deleted)
+	}
+	row, err := rt.store.GetTimerSessionByID(id)
+	if err != nil {
+		t.Fatalf("finished session %d missing: %v", id, err)
+	}
+	if !row.IsFinished {
+		t.Errorf("row.IsFinished = false, want true")
+	}
+	if row.ElapsedSeconds != res.ElapsedSeconds || row.ElapsedSeconds < 5 {
+		t.Errorf("row.ElapsedSeconds = %d, want %d (>= 5)", row.ElapsedSeconds, res.ElapsedSeconds)
+	}
+}
+
 func TestFinish_StoreErrorFallsBackToClock(t *testing.T) {
 	rt := newFakeRuntime(domain.StopwatchMode)
 	rt.store.finishErr = errors.New("store down")

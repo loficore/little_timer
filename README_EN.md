@@ -10,24 +10,58 @@ Little Timer is a cross-platform timer application built with Go, Gin, SQLite, a
 - 🎨 **Modern UI**: Responsive interface based on Preact + Tailwind CSS
 - 🔄 **Modular Architecture**: Clear separation between frontend and backend
 - 📱 **Mobile First**: Touch-friendly with mobile device optimization
-- 🤖 **AI GTD (experimental)**: capture → LLM decomposes into actionable subtasks; task tree, habits, and focus timer share the same local SQLite
+- ✅ **Tasks**: task tree, projects, tags, scheduling, estimates, dependencies (`blocked_by`), recurring tasks
+- 🗂️ **Multiple Views**: list / board / calendar views with filtering and search
+- 📥 **Import / Export**: Markdown checklists and JSON round-trip
+- 📊 **Stats**: task completion and focus time grouped by task / project / day
+- 🔌 **MCP**: headless HTTP server that external agents can drive via `/mcp` or the `little-timer mcp` stdio proxy
 
-## Scheduler + Smart Scheduling
+## Tasks & Projects
 
-- After setting an LLM API key under Settings, tasks captured in `/aigtd` automatically receive 5-dimensional scores (importance / urgency / energy / context / dependency)
-- The `/schedule` page runs the Scheduler: deterministic placement driven by a rule engine plus LLM scores
-- Every mutation carries a `version` optimistic lock; cross-device edit conflicts return a strict 409 and prompt a refetch
-- Scoring is grounded in David Allen's GTD, the Eisenhower matrix, Loehr & Schwartz's energy management, and context-switching-cost research
+- Tasks support a self-referencing tree (subtasks), projects, tags, scheduling, estimates, manual scores, and `blocked_by` dependencies. Completing a blocked task returns 409 `task_blocked`; pass `force` to bypass.
+- Recurring tasks use an RRULE subset (`FREQ=DAILY` / `WEEKLY;BYDAY=…` / `MONTHLY`, with `COUNT` / `UNTIL`) and spawn the next instance on completion.
+- The tasks page offers list / board / calendar views with filters for status, project, tag, keyword, and dates.
+- Markdown import accepts `- [ ]` checklists with indented subtasks and inline `#tag`, `@project:name`, `@due:YYYY-MM-DD`, `@est:minutes`; JSON export/import round-trips.
+- Every mutation carries a `version` optimistic lock; cross-device edit conflicts return a strict 409 and prompt a refetch.
 
-## Daily Sweep / GTD Review
+## Headless & MCP
 
-The `/daily-sweep` page offers a lightweight, daily-flavored version of GTD's classic weekly review:
+On headless servers without a system key service, run the HTTP-only backend with a file-backed master key:
 
-- **Automatic trigger** — Settings → **Daily Review** tab: configure `enabled` + `HH:MM` (default 08:00). Cron runs at that time, once per day (manual trigger bypasses the once-per-day gate).
-- **Manual trigger** — Sidebar entry **Daily Review** → "Run Review Now" button at the top.
-- **Four proposal actions** — `reschedule` (re-schedule) / `drop` (abandon stale, >30 days) / `modify_subtasks` (change / delete / add) / `no_op`. Subtask ops: `delete` / `modify_title` / `add` / **`mark_done`** (active subtasks only — done/archived data is never touched by AI).
-- **Adopt / reject, one by one** — adoption is recorded in the `adoptions` audit table. **Idempotent** — the same `(ai_job_id, change_id)` adopted twice applies only once; a UNIQUE index in the DB is the last line of defense against concurrent races. Task `version` is incremented by exactly 1 per adopt; cross-device conflicts return a strict 409 and prompt a refetch.
-- **Prospective view** — shows today's (last 24h) successful review proposals; the `useDailySweep` hook handles 409 retries. Adopted proposals drop off the list and live in the audit table. A retrospective (yesterday's unfinished) view is left for a future release.
+```bash
+cd neo-src
+CGO_ENABLED=1 go build -tags embed_ui -o bin/server ./cmd/server
+./bin/server serve --http-only --port 8081 \
+  --db-path ~/.config/little_timer/little_timer.db \
+  --keystore file --key-file ~/.config/little_timer/keystore.key
+```
+
+Enable auth with `POST /api/auth/enable` (body `{"version":0}`) to obtain a token; `/api` and `/mcp` then require `Authorization: Bearer <token>`. A systemd user unit template lives at `deploy/little-timer.service`.
+
+- Streamable HTTP: `http://127.0.0.1:8081/mcp` (shared Bearer token).
+- stdio proxy: `./bin/server mcp --url http://127.0.0.1:8081 --token <token>` (or `LITTLE_TIMER_URL` / `LITTLE_TIMER_TOKEN`). It forwards MCP requests to `/mcp` and never opens the database directly.
+
+### OpenCode
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "little-timer": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8081/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:LITTLE_TIMER_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+### AstrBot
+
+Add a server under `Plugins → MCP`: use URL `http://127.0.0.1:8081/mcp` with Bearer Token auth, or a stdio command of `["/path/to/server", "mcp", "--url", "http://127.0.0.1:8081"]` with `LITTLE_TIMER_TOKEN` in the environment. AstrBot's stdio allowlist only permits interpreters by default; add the binary to `ASTRBOT_MCP_STDIO_ALLOWED_COMMANDS` or use Streamable HTTP.
 
 ## License
 
@@ -128,7 +162,7 @@ You can read/update settings via API:
 
 ## Credential Security
 
-API keys and WebDAV / S3 backup credentials are held by the **operating system's native key service**: Secret Service (D-Bus) on Linux, Android Keystore (StrongBox-backed when available) on Android, DPAPI (`CryptProtectData`, bound to the current Windows account, zero configuration) on Windows. There is no master password — the protection boundary is your **OS login account** on desktop, or the **device lock screen** on Android. We make **no hardware-backed promise** (no TPM attestation).
+WebDAV / S3 backup credentials are held by the **operating system's native key service**: Secret Service (D-Bus) on Linux, Android Keystore (StrongBox-backed when available) on Android, DPAPI (`CryptProtectData`, bound to the current Windows account, zero configuration) on Windows. There is no master password — the protection boundary is your **OS login account** on desktop, or the **device lock screen** on Android. We make **no hardware-backed promise** (no TPM attestation). Headless servers without a key service can store the master key in a 0600 file with `--keystore file --key-file <path>`.
 
 Requirements and troubleshooting:
 

@@ -38,3 +38,10 @@ func (otherStore) Unseal([]byte) ([]byte, error) { return nil, errOtherUnavailab
 
 // DeleteMasterKey 返回包装 ErrUnavailable 的固定错误。
 func (otherStore) DeleteMasterKey() error { return errOtherUnavailable }
+
+// Locked 返回 (false, 包装 ErrUnavailable 的固定错误):占位后端连通道都没有,
+// 谈不上锁定。
+func (otherStore) Locked() (bool, error) { return false, errOtherUnavailable }
+
+// Unlock 返回包装 ErrUnavailable 的固定错误。
+func (otherStore) Unlock() error { return errOtherUnavailable }

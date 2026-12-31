@@ -12,14 +12,18 @@
 // 同样只用后者。本实现采用生态事实标准的 DH+AES128-CBC-PKCS7 会话算法以保证与
 // 真实 daemon 互操作;协商失败仍按设计文档 §4 报 ErrUnavailable。
 //
-// Prompt/Unlock 对话框协议明确不在本期范围(设计文档 §14):daemon 返回 Prompt
-// 对象(集合锁定、新建密钥环需口令)时一律 ErrUnavailable。
+// Prompt/Unlock 对话框协议:集合锁定时 daemon 会交回一个
+// org.freedesktop.Secret.Prompt 对象;调用它的 Prompt() 方法就会弹出桌面
+// 自己的解锁界面(KDE 上是 KWallet 的钱包解锁框,GNOME 上是 gnome-keyring
+// 的口令框),方法阻塞到用户完成或取消。这是让 KWallet 主动弹框的**唯一**
+// 途径 —— 直接读 Locked 属性或调 Unlock() 都不会让用户看见任何界面。
 //
 // 取回的 master key 只存在于调用栈内存中,包内无任何日志输出,key 不落日志。
 
 package keystore
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -27,6 +31,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -39,6 +44,14 @@ const (
 	collectionIface = "org.freedesktop.Secret.Collection"
 	itemIface       = "org.freedesktop.Secret.Item"
 	sessionIface    = "org.freedesktop.Secret.Session"
+	// promptIface 是 daemon 在"需要用户交互"时交回的对象接口。调用它的
+	// Prompt(s window_id) 会弹出原生解锁界面并阻塞到用户操作结束。
+	promptIface = "org.freedesktop.Secret.Prompt"
+
+	// promptTimeout 是等用户完成解锁对话框的上限。无桌面会话(或用户压根
+	// 没看屏幕)时 Prompt 调用会一直阻塞,必须封顶,否则一次 HTTP 请求就
+	// 把 goroutine 挂死。超时只影响这一次调用:对话框仍留在桌面上。
+	promptTimeout = 2 * time.Minute
 
 	// sessionAlgorithm —— 见文件头说明:草稿要求的 DH-aes256-cbc 无实现生态,
 	// 采用 gnome-keyring/libsecret/KWallet/KeePassXC 事实标准算法。
@@ -100,6 +113,23 @@ const keyringGuidance = "需要系统密钥服务(org.freedesktop.secrets)。" +
 // unavailable —— 统一把失败包装为 ErrUnavailable,原因在前、§9 指引在后。
 func unavailable(reason string) error {
 	return fmt.Errorf("%w: %s; %s", ErrUnavailable, reason, keyringGuidance)
+}
+
+// keyringLockedGuidance 是锁定态的 §9 指引:动作是「解锁」而不是「装服务」,
+// 但无桌面会话时仍要给出能在终端执行的命令(与 cmd/server 的
+// TestCurrentKeystoreUnavailableErrorCarriesGuidance 共用同一段子串)。
+const keyringLockedGuidance = "请在桌面会话解锁登录密钥环(输入该集合的交互口令);" +
+	"无桌面会话时可用 `gnome-keyring-daemon --daemonize --components=secrets` 启动后再解锁。"
+
+// lockedErr —— 统一把锁定态包装成「既链 ErrUnavailable、又链 ErrLocked」的错误。
+//
+// 锁定态的语义是「通道此刻不可用,但用户交互后能恢复」:对只认 ErrUnavailable
+// 的调用方(启动 fail-fast 只认它)保持兼容,新代码仍可用
+// errors.Is(err, ErrLocked) 把「能解锁就有救」与「通道彻底坏了」分开。
+// 指引文案同样必须自带 —— 否则密钥环被锁上的用户只看到一句没有下一步的
+// 「keystore locked」。
+func lockedErr(reason string) error {
+	return fmt.Errorf("%w: %w: %s; %s", ErrUnavailable, ErrLocked, reason, keyringLockedGuidance)
 }
 
 // secretService 是一次性的 D-Bus 客户端句柄(每个 Keystore 方法新建)。
@@ -265,9 +295,8 @@ func (s *secretService) searchMasterKey() (item dbus.ObjectPath, found, locked b
 	return "", false, false, nil
 }
 
-// defaultCollection 返回默认集合路径;不存在则 CreateCollection(标签 little_timer)。
-// 若 daemon 返回 Prompt(新建密钥环需要交互口令),按 §14 报 ErrUnavailable。
-func (s *secretService) defaultCollection() (dbus.ObjectPath, error) {
+// readAlias 只读地查默认集合路径(不创建集合)。
+func (s *secretService) readAlias() (dbus.ObjectPath, error) {
 	var path dbus.ObjectPath
 	call := s.obj.Call(serviceIface+".ReadAlias", 0, defaultAlias)
 	if call.Err != nil {
@@ -275,6 +304,16 @@ func (s *secretService) defaultCollection() (dbus.ObjectPath, error) {
 	}
 	if err := call.Store(&path); err != nil {
 		return "", unavailable("ReadAlias 响应解析失败: " + err.Error())
+	}
+	return path, nil
+}
+
+// defaultCollection 返回默认集合路径;不存在则 CreateCollection(标签 little_timer)。
+// 若 daemon 返回 Prompt(新建密钥环需要交互口令),弹桌面原生对话框让用户设口令。
+func (s *secretService) defaultCollection() (dbus.ObjectPath, error) {
+	path, err := s.readAlias()
+	if err != nil {
+		return "", err
 	}
 	if !isEmptyPath(path) {
 		// 别名已存在是**正常路径**（任何真实桌面、以及 CI 上都是如此），所以
@@ -295,8 +334,15 @@ func (s *secretService) defaultCollection() (dbus.ObjectPath, error) {
 		return "", unavailable("CreateCollection 响应解析失败: " + err.Error())
 	}
 	if !isEmptyPath(prompt) {
-		return "", unavailable("默认密钥环不存在,新建需要交互式口令(Prompt 协议本期不实现);" +
-			"请先登录桌面或以 gnome-keyring-daemon --unlock --daemonize 创建并解锁密钥环")
+		// 新建密钥环要用户设口令:交给桌面自己的对话框(KWallet 建钱包 /
+		// gnome-keyring 建 login 密钥环)。
+		if err := s.runPrompt(prompt); err != nil {
+			return "", err
+		}
+		// Prompt 完成后集合才真正建出来,重新查一次别名拿路径。
+		if p2, rerr := s.readAlias(); rerr == nil && !isEmptyPath(p2) {
+			coll = p2
+		}
 	}
 	if isEmptyPath(coll) {
 		return "", unavailable("CreateCollection 未返回集合路径")
@@ -328,14 +374,78 @@ func (s *secretService) usableCollection(path dbus.ObjectPath) (dbus.ObjectPath,
 		return "", err
 	}
 	if !isEmptyPath(prompt) {
-		return "", unavailable("默认密钥环(" + string(path) +
-			")已锁定且需要交互口令才能解锁(CI/无桌面环境下无解);" +
-			"请登录桌面会话解锁登录密钥环,或在测试环境改用注入的测试 keystore")
+		// 需要交互:让桌面弹自己的解锁框(KDE 是 KWallet 的钱包解锁框,
+		// GNOME 是 gnome-keyring 的口令框),等用户完成后再复查 Locked。
+		if err := s.runPrompt(prompt); err != nil {
+			return "", err
+		}
+		stillLocked, lerr := s.collectionLocked(path)
+		if lerr != nil {
+			return "", lerr
+		}
+		if stillLocked {
+			return "", lockedErr("用户取消了系统密钥环解锁,密钥环仍处于锁定状态")
+		}
+		return path, nil
 	}
 	if len(unlocked) == 0 {
 		return "", unavailable("集合解锁未生效:" + string(path))
 	}
 	return path, nil
+}
+
+// runPrompt 调用 daemon 交回的 Prompt 对象,让桌面弹出自己的解锁界面并
+// 阻塞等它关闭。这是主动唤起 KWallet 解锁框的唯一途径。
+//
+// 超时封顶:无桌面会话(或用户不看屏幕)时 Prompt 调用会一直阻塞,不封顶
+// 会让一次 HTTP 请求把 goroutine 挂死。超时只结束本次等待,对话框本身仍
+// 留在桌面上。
+func (s *secretService) runPrompt(prompt dbus.ObjectPath) error {
+	ctx, cancel := context.WithTimeout(context.Background(), promptTimeout)
+	defer cancel()
+	call := s.conn.Object(secretBusName, prompt).
+		CallWithContext(ctx, promptIface+".Prompt", 0, "")
+	if call.Err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return lockedErr("等待系统密钥环解锁超时(用户未在对话框中完成解锁)")
+		}
+		return unavailable("触发系统解锁对话框失败: " + call.Err.Error())
+	}
+	return nil
+}
+
+// defaultCollectionLocked 只读地报告默认集合是否处于锁定态。没有默认集合
+// (ReadAlias 返回空路径)不算锁定 —— 那时缺的是 keyring 本身。
+func (s *secretService) defaultCollectionLocked() (bool, error) {
+	path, err := s.readAlias()
+	if err != nil {
+		return false, err
+	}
+	if isEmptyPath(path) {
+		return false, nil
+	}
+	return s.collectionLocked(path)
+}
+
+// unlockDefaultCollection 解锁默认集合(必要时弹桌面原生解锁框)。没有默认
+// 集合、或本就未锁定时是无害的 no-op。
+func (s *secretService) unlockDefaultCollection() error {
+	path, err := s.readAlias()
+	if err != nil {
+		return err
+	}
+	if isEmptyPath(path) {
+		return nil
+	}
+	locked, err := s.collectionLocked(path)
+	if err != nil {
+		return err
+	}
+	if !locked {
+		return nil
+	}
+	_, err = s.usableCollection(path)
+	return err
 }
 
 // collectionLocked 读集合的 Locked 属性。
@@ -381,6 +491,7 @@ func (s *secretService) probeCollectionUsable() error {
 	_ = path
 	return nil
 }
+
 // storeMasterKey 把 32 字节 master key 作为 item 存入默认集合。
 func (s *secretService) storeMasterKey(key []byte) error {
 	sess, err := s.openSession()
@@ -433,7 +544,17 @@ func (s *secretService) fetchMasterKey() ([]byte, error) {
 		return nil, fmt.Errorf("%w: 密钥环中尚无 master key item", ErrNotFound)
 	}
 	if locked {
-		return nil, unavailable("master key 所在集合已锁定,请先解锁登录密钥环")
+		// 集合锁定时 SearchItems 只把 item 放进 locked 列表:先唤起系统
+		// 解锁框,解锁后重新检索一次。
+		if err := s.unlockDefaultCollection(); err != nil {
+			return nil, err
+		}
+		if item, found, locked, err = s.searchMasterKey(); err != nil {
+			return nil, err
+		}
+		if !found || locked {
+			return nil, lockedErr("解锁后仍取不到 master key item")
+		}
 	}
 	var sec secretStruct
 	call := s.conn.Object(secretBusName, item).Call(itemIface+".GetSecret", 0, sess.path)
@@ -456,7 +577,18 @@ func (s *secretService) deleteMasterKey() error {
 		return nil
 	}
 	if locked {
-		return unavailable("master key 所在集合已锁定,请先解锁登录密钥环")
+		if err := s.unlockDefaultCollection(); err != nil {
+			return err
+		}
+		if item, found, locked, err = s.searchMasterKey(); err != nil {
+			return err
+		}
+		if !found {
+			return nil
+		}
+		if locked {
+			return lockedErr("解锁后仍删除不了 master key item")
+		}
 	}
 	call := s.conn.Object(secretBusName, item).Call(itemIface+".Delete", 0)
 	if call.Err != nil {

@@ -202,6 +202,10 @@ func TestSettingsRoundTrip(t *testing.T) {
 			EnableTimestamp: false,
 			TickIntervalMs:  500,
 		},
+		Auth: domain.SettingsAuth{
+			AuthEnabled: true,
+			AuthToken:   "0123456789abcdef0123456789abcdef",
+		},
 	}
 
 	if err := m.SaveSettings(want); err != nil {
@@ -256,6 +260,14 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if got.Logging.TickIntervalMs != want.Logging.TickIntervalMs {
 		t.Errorf("Logging.TickIntervalMs: got %d, want %d",
 			got.Logging.TickIntervalMs, want.Logging.TickIntervalMs)
+	}
+	if got.Auth.AuthEnabled != want.Auth.AuthEnabled {
+		t.Errorf("Auth.AuthEnabled: got %v, want %v",
+			got.Auth.AuthEnabled, want.Auth.AuthEnabled)
+	}
+	if got.Auth.AuthToken != want.Auth.AuthToken {
+		t.Errorf("Auth.AuthToken: got %q, want %q",
+			got.Auth.AuthToken, want.Auth.AuthToken)
 	}
 }
 
@@ -476,7 +488,7 @@ func TestTimerSessionCRUD(t *testing.T) {
 	habitID, _ := m.Habits().Create(setID, "Coding", 1500, "#fff")
 
 	hid := habitID
-	sessionID, err := m.Timers().CreateTimerSession(&hid, "countdown", 1500, 300, 4)
+	sessionID, err := m.Timers().CreateTimerSession(&hid, nil, "countdown", 1500, 300, 4)
 	if err != nil {
 		t.Fatalf("CreateTimerSession: %v", err)
 	}
@@ -547,6 +559,73 @@ func TestTimerSessionCRUD(t *testing.T) {
 	}
 	if _, err := m.Timers().GetActiveTimerSession(); err != ErrHabitNotFound {
 		t.Errorf("GetActiveTimerSession after finish: got %v, want ErrHabitNotFound", err)
+	}
+}
+
+func TestTimerSessionTaskAssociation(t *testing.T) {
+	m := openTempSqlite(t)
+
+	taskID, err := m.Tasks().CreateTask("Associate me", "manual")
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+
+	s1, err := m.Timers().CreateTimerSession(nil, &taskID, "stopwatch", 600, 0, 0)
+	if err != nil {
+		t.Fatalf("CreateTimerSession task1: %v", err)
+	}
+	s2, err := m.Timers().CreateTimerSession(nil, &taskID, "stopwatch", 900, 0, 0)
+	if err != nil {
+		t.Fatalf("CreateTimerSession task2: %v", err)
+	}
+	otherTask, err := m.Tasks().CreateTask("Other", "manual")
+	if err != nil {
+		t.Fatalf("CreateTask other: %v", err)
+	}
+	if _, err := m.Timers().CreateTimerSession(nil, &otherTask, "stopwatch", 300, 0, 0); err != nil {
+		t.Fatalf("CreateTimerSession other: %v", err)
+	}
+	if _, err := m.Timers().CreateTimerSession(nil, nil, "stopwatch", 120, 0, 0); err != nil {
+		t.Fatalf("CreateTimerSession unassociated: %v", err)
+	}
+
+	got, err := m.Timers().GetTimerSessionByID(s1)
+	if err != nil {
+		t.Fatalf("GetTimerSessionByID: %v", err)
+	}
+	if got.TaskID == nil || *got.TaskID != taskID {
+		t.Errorf("TaskID = %v, want %d", got.TaskID, taskID)
+	}
+
+	rows, err := m.Timers().ListTimerSessionsByTask(taskID)
+	if err != nil {
+		t.Fatalf("ListTimerSessionsByTask: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("ListTimerSessionsByTask: got %d rows, want 2", len(rows))
+	}
+	seen := map[int64]bool{}
+	for _, r := range rows {
+		if r.TaskID == nil || *r.TaskID != taskID {
+			t.Errorf("row task_id = %v, want %d", r.TaskID, taskID)
+		}
+		seen[r.ID] = true
+	}
+	if !seen[s1] || !seen[s2] {
+		t.Errorf("rows %v missing sessions %d/%d", seen, s1, s2)
+	}
+
+	empty, err := m.Timers().ListTimerSessionsByTask(999999)
+	if err != nil {
+		t.Fatalf("ListTimerSessionsByTask empty: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Errorf("empty result = %#v, want non-nil empty slice", empty)
+	}
+
+	badTask := int64(999999)
+	if _, err := m.Timers().CreateTimerSession(nil, &badTask, "stopwatch", 60, 0, 0); err == nil {
+		t.Error("CreateTimerSession with nonexistent task: want FK error, got nil")
 	}
 }
 
@@ -626,10 +705,7 @@ func TestSettingsColumnsMatchZigSchema(t *testing.T) {
 		"duration_seconds", "countdown_loop", "countdown_loop_count",
 		"countdown_loop_interval", "stopwatch_max_seconds",
 		"log_level", "log_enable_timestamp", "log_tick_interval",
-		"daily_sweep_enabled", "daily_sweep_time",
-		"updated_at",
-		"llm_provider", "llm_model", "llm_api_key_encrypted",
-		"llm_base_url", "llm_max_tokens", "llm_timeout_seconds",
+		"updated_at", "auth_enabled", "auth_token",
 	}
 	got := make([]string, len(cols))
 	for i, c := range cols {

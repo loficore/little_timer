@@ -80,6 +80,12 @@ func (f *fakeKeystore) DeleteMasterKey() error {
 	return nil
 }
 
+// Locked 恒 false:替身没有"锁定态"。
+func (f *fakeKeystore) Locked() (bool, error) { return false, nil }
+
+// Unlock 为 no-op。
+func (f *fakeKeystore) Unlock() error { return nil }
+
 // secretHarness 把 fake keystore 与它托管的磁盘 secret 文件绑在一起。
 // 同一 harness 内多次 newStore() 共享 master key —— 模拟进程重启后
 // App 重新构造 SecretStorage 并从磁盘 Unseal 加载。

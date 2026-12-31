@@ -21,9 +21,7 @@ import {
   ClipboardDocumentCheckIcon,
   PhotoIcon,
   ForwardIcon,
-  SparklesIcon,
   CalendarDaysIcon,
-  SunIcon,
 } from "@heroicons/react/24/outline";
 
 export const PlayIconComponent: FunctionalComponent<{ className?: string }> = ({ className = "w-5 h-5" }) => (
@@ -113,14 +111,6 @@ export const PhotoIconComponent: FunctionalComponent<{ className?: string }> = (
 export const ForwardIconComponent: FunctionalComponent<{ className?: string }> = ({ className = "w-5 h-5" }) => (
   <ForwardIcon className={className} />
 );
-export const SparklesIconComponent: FunctionalComponent<{ className?: string }> = ({ className = "w-5 h-5" }) => (
-  <SparklesIcon className={className} />
-);
-
 export const CalendarIcon: FunctionalComponent<{ className?: string }> = ({ className = "w-5 h-5" }) => (
   <CalendarDaysIcon className={className} />
-);
-
-export const DailySweepIcon: FunctionalComponent<{ className?: string }> = ({ className = "w-5 h-5" }) => (
-  <SunIcon className={className} />
 );

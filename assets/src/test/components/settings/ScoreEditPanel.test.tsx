@@ -42,7 +42,7 @@ vi.mock("../../../utils/i18n", () => ({
 
 import { ScoreEditPanel } from "../../../components/settings/ScoreEditPanel";
 import { VersionConflictError } from "../../../utils/apiClient";
-import type { TaskDTO } from "../../../types/aigtd";
+import type { TaskDTO } from "../../../types/tasks";
 
 function makeTask(overrides: Partial<TaskDTO> = {}): TaskDTO {
   return {
@@ -53,7 +53,6 @@ function makeTask(overrides: Partial<TaskDTO> = {}): TaskDTO {
     estimated_minutes: 0,
     order_index: 0,
     source: "manual",
-    ai_status: "done",
     version: 3,
     priority_score: 3,
     urgency_score: 5,

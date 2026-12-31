@@ -25,6 +25,7 @@ export const BackupTab: FunctionalComponent<BackupTabProps> = ({ config, onChang
   const [isCreating, setIsCreating] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
+  const [isUnlocking, setIsUnlocking] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   // 凭据由系统密钥环托管（issue #13），不再有主口令/锁状态。
   // backend === "unavailable" 时凭据读不出来，具体成因见 isLegacyFile。
@@ -84,6 +85,8 @@ export const BackupTab: FunctionalComponent<BackupTabProps> = ({ config, onChang
   // "凭据文件读不出来"有两种成因，出路相反：v1 遗留 / 未加密文件只能重置，
   // 密钥服务坏了要先修服务。后端用 reason 区分，字段缺失时按密钥服务兜底。
   const isLegacyFile = credentialStatus?.backend === "unavailable" && credentialStatus?.reason === "format";
+  // 系统密钥环被锁定：加密凭据读不出来，云同步暂不可用。
+  const isLocked = credentialStatus?.locked === true;
 
   const showMessage = (type: 'success' | 'error', text: string) => {
     setMessage({ type, text });
@@ -92,9 +95,32 @@ export const BackupTab: FunctionalComponent<BackupTabProps> = ({ config, onChang
 
   const loadCredentialStatus = async () => {
     try {
-      setCredentialStatus(await apiClient.getCredentialStatus());
+      const next = await apiClient.getCredentialStatus();
+      if (next && typeof next === "object") {
+        setCredentialStatus(next);
+      }
     } catch (err) {
       console.error('Failed to load credential status:', err);
+    }
+  };
+
+  const handleUnlockCredentials = async () => {
+    setIsUnlocking(true);
+    try {
+      const client = apiClient as unknown as {
+        unlockCredentials?: () => Promise<CredentialStatus>;
+      };
+      if (typeof client.unlockCredentials !== "function") {
+        showMessage('error', t("credentials.unlock_failed"));
+        return;
+      }
+      await client.unlockCredentials();
+      await loadCredentialStatus();
+    } catch (err) {
+      console.error('Failed to unlock credentials:', err);
+      showMessage('error', t("credentials.unlock_failed"));
+    } finally {
+      setIsUnlocking(false);
     }
   };
 
@@ -300,6 +326,30 @@ export const BackupTab: FunctionalComponent<BackupTabProps> = ({ config, onChang
                   ? t("credentials.format_detail")
                   : `${credentialsUnavailableDetail(t, isAndroid)}${credentialStatus.detail ? ` ${credentialStatus.detail}` : ""}`}
               </span>
+            </div>
+          )}
+
+          {isLocked && (
+            <div
+              className="alert alert-warning flex flex-wrap items-center gap-2 text-sm"
+              data-testid="credentials-locked-banner"
+            >
+              <span>{t("credentials.locked_sync_hint")}</span>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-testid="credentials-unlock-button"
+                disabled={isUnlocking}
+                onClick={() => {
+                  void handleUnlockCredentials();
+                }}
+              >
+                {isUnlocking ? (
+                  <span className="loading loading-spinner loading-sm" />
+                ) : (
+                  t("credentials.unlock_action")
+                )}
+              </button>
             </div>
           )}
 

@@ -6,8 +6,8 @@
 - 合并方式固定为 **squash**；`main` 保持线性历史。
 
 ## 提交约定
-- 遵循 Conventional Commits：`type(scope): 描述`（如 `fix(aigtd): ...`、`ci: ...`、`chore(vrt): ...`）。
-- 描述用中文；scope 可选，按目录/模块（`ci`、`vrt`、`aigtd`、`docs` 等）。
+- 遵循 Conventional Commits：`type(scope): 描述`（如 `fix(tasks): ...`、`ci: ...`、`chore(vrt): ...`）。
+- 描述用中文；scope 可选，按目录/模块（`ci`、`vrt`、`tasks`、`mcp`、`docs` 等）。
 - 历史提交（`git log --oneline`）均已遵守此约定。
 
 ## 对外文案与缺口跟踪
@@ -114,6 +114,20 @@ CGO_ENABLED=0 GOOS=windows go build ./... && CGO_ENABLED=0 GOOS=windows go vet .
   msys2 + mingw-w64 环境里编译 HTTP-only 与 WebView 两个目标，且**不依赖 Windows SDK**
   （`EventToken.h` 兼容头由 `neo-src/third_party/webview_go/libs/mswebview2/include/`
   提供）。没有那个 job，「Windows 能不能开发」在 CI 里就永远是空白。
+
+## 无头（HTTP-only）运行
+
+无桌面环境的机器用 `--keystore file --key-file` 落主密钥，systemd user unit 模板见 `deploy/little-timer.service`：
+
+```bash
+cd neo-src
+CGO_ENABLED=1 go build -tags embed_ui -o bin/server ./cmd/server
+./bin/server serve --http-only --port 8081 \
+  --db-path ~/.config/little_timer/little_timer.db \
+  --keystore file --key-file ~/.config/little_timer/keystore.key
+```
+
+MCP 接入（`/mcp` 与 `little-timer mcp` stdio 转发）见 [README.md](../README.md)「无头运行与 MCP 接入」。
 
 ## Keystore 集成测试（Linux）
 

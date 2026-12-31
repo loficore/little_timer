@@ -9,8 +9,8 @@ import (
 	"little-timer/internal/storage"
 )
 
-// newStore 建一个真实 SQLite 的 AITasksCrud,作为 Operations 的 Store。
-func newStore(t *testing.T) *storage.AITasksCrud {
+// newStore 建一个真实 SQLite 的 TaskStore,作为 Operations 的 Store。
+func newStore(t *testing.T) *storage.TaskStore {
 	t.Helper()
 	sqlite := storage.NewSqliteManager().Init(filepath.Join(t.TempDir(), "t.db"))
 	if err := sqlite.Open(); err != nil {
@@ -20,7 +20,7 @@ func newStore(t *testing.T) *storage.AITasksCrud {
 		t.Fatalf("migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlite.Close() })
-	return sqlite.AITasks()
+	return sqlite.Tasks()
 }
 
 // mustCreate 建一条 task 并返回 id。
@@ -42,41 +42,18 @@ func getRow(t *testing.T, ops *Operations, id int64) *domain.TaskRow {
 	return row
 }
 
-// TestUpdate_TitleChangeSetsUserEdited：title 真正变化时翻 user_edited_title。
-func TestUpdate_TitleChangeSetsUserEdited(t *testing.T) {
+// TestUpdate_Title：title 更新生效并回读。
+func TestUpdate_Title(t *testing.T) {
 	ops := New(newStore(t))
 	id := mustCreate(t, ops, "old")
 
 	title := "new"
-	if _, err := ops.Update(id, UpdatePatch{Title: &title}, getRow(t, ops, id).Version); err != nil {
+	res, err := ops.Update(id, UpdatePatch{Title: &title}, getRow(t, ops, id).Version)
+	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if !getRow(t, ops, id).UserEditedTitle {
-		t.Error("title 变化后 user_edited_title 应为 true")
-	}
-}
-
-// TestUpdate_SameTitleKeepsFlag：同值 PATCH(自动保存 round-trip)不能粘死 flag。
-func TestUpdate_SameTitleKeepsFlag(t *testing.T) {
-	ops := New(newStore(t))
-	id := mustCreate(t, ops, "same")
-
-	// 手动任务创建即 user_edited_title=true;先把它还原成 false 以验证
-	// "同值不置位" 而不是被初始值掩盖。
-	row := getRow(t, ops, id)
-	if !row.UserEditedTitle {
-		t.Fatalf("手动创建应为 user_edited_title=true(前置)")
-	}
-	edited := false
-	if _, err := ops.Update(id, UpdatePatch{Title: &row.Title, UserEditedTitle: &edited}, row.Version); err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	title := "same"
-	if _, err := ops.Update(id, UpdatePatch{Title: &title}, getRow(t, ops, id).Version); err != nil {
-		t.Fatalf("same-title update: %v", err)
-	}
-	if getRow(t, ops, id).UserEditedTitle {
-		t.Error("同值 PATCH 不应把 user_edited_title 置 true")
+	if res.Task.Title != "new" {
+		t.Errorf("title=%q, want new", res.Task.Title)
 	}
 }
 

@@ -1,7 +1,6 @@
 // Package handlers —— PATCH /api/tasks/:id/scores 端点测试。
 //
 // 关注点:部分字段更新 / context_tag 枚举兜底 / 乐观锁 409。
-// 不复用 aigtd_test.go 的 setupAIGtdRouter 是因为它不挂 scores 路由;
 // 这里就地 setupTasksRouter 注册完整的 task 路由(含 scores)+ ConflictGuard
 // + doJSON 版本解析,3 个测试各自构造场景。
 package handlers
@@ -114,7 +113,7 @@ func TestTaskScoresUpdate_PartialFields(t *testing.T) {
 }
 
 // TestTaskScoresUpdate_InvalidContextTag_FallsBack 验证非枚举
-// context_tag 落库为 "general",且响应带 X-LLM-Warning header。
+// context_tag 落库为 "general"(不再输出 LLM 相关响应头)。
 func TestTaskScoresUpdate_InvalidContextTag_FallsBack(t *testing.T) {
 	a := newTestApp(t)
 	r := setupTasksRouter(t, a)
@@ -128,8 +127,8 @@ func TestTaskScoresUpdate_InvalidContextTag_FallsBack(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
 	}
-	if got := w.Header().Get("X-LLM-Warning"); got == "" {
-		t.Errorf("X-LLM-Warning header 未设置, want 非空")
+	if got := w.Header().Get("X-LLM-Warning"); got != "" {
+		t.Errorf("X-LLM-Warning header 应已移除, got %q", got)
 	}
 	// 响应 DTO 应为 "general"
 	var resp TaskDTO
@@ -140,7 +139,7 @@ func TestTaskScoresUpdate_InvalidContextTag_FallsBack(t *testing.T) {
 		t.Errorf("response context_tag=%q, want %q", resp.ContextTag, "general")
 	}
 	// DB 真实值
-	row, _, err := a.SQLite.AITasks().GetTask(taskID)
+	row, _, err := a.SQLite.Tasks().GetTask(taskID)
 	if err != nil || row == nil {
 		t.Fatalf("get task: %v", err)
 	}
@@ -229,7 +228,7 @@ func TestTaskScoresUpdate_OutOfRangeRejected(t *testing.T) {
 				t.Errorf("range = %v, want [%d %d]", resp.Range, tc.min, tc.max)
 			}
 			// 越界值不应落库(仍是默认 3/5/2)。
-			row, _, _ := a.SQLite.AITasks().GetTask(taskID)
+			row, _, _ := a.SQLite.Tasks().GetTask(taskID)
 			switch tc.field {
 			case "priority_score":
 				if row.PriorityScore != 3 {

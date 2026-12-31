@@ -33,21 +33,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
-	"little-timer/internal/aigtd"
 	"little-timer/internal/cli"
-	"little-timer/internal/cron"
-	"little-timer/internal/crypto"
 	"little-timer/internal/domain"
 	httpx "little-timer/internal/http"
 	httpapp "little-timer/internal/http/app"
-	"little-timer/internal/http/handlers"
 	"little-timer/internal/keystore"
 	"little-timer/internal/log"
 	"little-timer/internal/settings"
@@ -75,7 +73,16 @@ func runServer(opts *cli.ServeOptions) error {
 	// spec §9:打开 DB 之前完成 keystore fail-fast。SecretStorage 惰性构造、
 	// Settings 凭据分流、备份重建全都依赖托管 master key 就绪,晚检会让
 	// 半接线的 App 带病启动。
-	ks := keystore.Current()
+	//
+	// 后端由 --keystore 选择(auto 跟随平台;file 落 master key 文件,
+	// 供无头服务器使用),--key-file 为空时落在 DB 同目录的 keystore.key。
+	keyFile := resolveKeyFilePath(opts.DBPath, opts.KeyFile)
+	ks, err := selectKeystore(opts.Keystore, keyFile)
+	if err != nil {
+		// 日志只记错误文本,绝不含任何密钥材料。
+		log.Error("server: keystore 选择失败", "error", err.Error())
+		return err
+	}
 	if err := bootstrapKeystore(ks, secretStorePath(opts.DBPath)); err != nil {
 		// err 已带 §9 指引文案(linux 后端 unavailable() 内嵌,%w 透传),
 		// 由 Cobra Execute 打到 stderr,退出码非 0。日志只记错误文本,
@@ -84,7 +91,7 @@ func runServer(opts *cli.ServeOptions) error {
 		return err
 	}
 
-	app, cleanup, err := bootstrapApp(opts.DBPath)
+	app, cleanup, err := bootstrapApp(opts.DBPath, ks)
 	if err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
@@ -92,41 +99,14 @@ func runServer(opts *cli.ServeOptions) error {
 
 	router := httpx.NewRouterWithUI(app, opts.CORSOrigin, embeddedUIFS())
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", opts.Port),
+		Addr:              net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port)),
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	// AI GTD 异步 worker:启动 2 个 goroutine 从 ai_jobs 队列取任务。
-	// 用户在设置页配好 API Key 后(凭据由平台 keystore 托管,无锁概念),
-	// worker 就能真实调用 LLM。
-	worker := aigtd.NewWorkerPool(app.SQLite.AITasks(), appSettingsAdapter{app: app}, 2)
-	workerCtx, workerCancel := context.WithCancel(context.Background())
-	worker.Start(workerCtx)
-	defer func() {
-		worker.Stop()
-		worker.Wait()
-		workerCancel()
-	}()
-
-	// GTD Daily Sweep cron:每分钟读 settings.daily_sweep_enabled/time,
-	// 到点且当日未 sweep 时入队 review jobs。跨包解耦:cmd/server 注入
-	// handlers.StartDailySweep 作为 starter。
-	dailySweepCron := cron.NewDailySweepCron(app.SQLite.DailySweep(), func(ctx context.Context) ([]int64, error) {
-		return handlers.StartDailySweep(ctx, app)
-	})
-	dailySweepCron.Start()
-	defer dailySweepCron.Stop()
-
-	// 调试用:把固定响应注入 worker(覆盖真实 LLM 调用)。仅用于 e2e。
-	if opts.AIGtdTestPrompt != "" || opts.AIGtdTestFailWith != 0 {
-		aigtd.SetTestOverride(opts.AIGtdTestPrompt, opts.AIGtdTestFailWith)
-		defer aigtd.ClearTestOverride()
-	}
-
 	serverErr := make(chan error, 1)
 	go func() {
-		fmt.Fprintf(os.Stdout, "HTTP server listening on :%d (db=%s, cors-origin=%s)\n", opts.Port, opts.DBPath, opts.CORSOrigin)
+		fmt.Fprintf(os.Stdout, "HTTP server listening on %s (db=%s, cors-origin=%s)\n", srv.Addr, opts.DBPath, opts.CORSOrigin)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}
@@ -181,61 +161,6 @@ func runServer(opts *cli.ServeOptions) error {
 	return winErr
 }
 
-// appSettingsAdapter 把 httpapp.App 适配成 aigtd.SettingsGetter,
-// 让 worker 不直接依赖 settings 包。
-type appSettingsAdapter struct {
-	app *httpapp.App
-}
-
-func (s appSettingsAdapter) CurrentDate() string {
-	return domain.TodayString(s.app.Settings.Config().Basic.Timezone)
-}
-
-func (s appSettingsAdapter) LLMSettings() aigtd.LLMConfig {
-	cfg := aigtd.LLMConfig{
-		Provider:       "openai_compat",
-		BaseURL:        "https://api.deepseek.com/v1",
-		Model:          "deepseek-chat",
-		MaxTokens:      2048,
-		TimeoutSeconds: 30,
-	}
-	if s.app == nil || s.app.SQLite == nil || s.app.SQLite.DB() == nil {
-		return cfg
-	}
-	row := s.app.SQLite.DB().QueryRow(
-		`SELECT llm_provider, llm_base_url, llm_model, llm_max_tokens, llm_timeout_seconds
-		 FROM settings WHERE id = 1;`,
-	)
-	_ = row.Scan(&cfg.Provider, &cfg.BaseURL, &cfg.Model, &cfg.MaxTokens, &cfg.TimeoutSeconds)
-	if cfg.Provider == "" {
-		cfg.Provider = "openai_compat"
-	}
-	if cfg.Model == "" {
-		cfg.Model = "deepseek-chat"
-	}
-	if cfg.MaxTokens == 0 {
-		cfg.MaxTokens = 2048
-	}
-	if cfg.TimeoutSeconds == 0 {
-		cfg.TimeoutSeconds = 30
-	}
-	// 去锁化(Task 5):凭据由 keystore 托管,worker 直接取 Key,不再判锁。
-	// 未配置(ErrSecretNotFound)属常态静默跳过;keystore 不可用
-	// (ErrKeystoreUnavailable)记 Warn 提示运维,日志绝不包含 secret 值。
-	key, err := s.app.Secrets().Retrieve([]byte(aigtd.APIKeySecretName))
-	switch {
-	case err == nil:
-		cfg.APIKey = string(key)
-	case errors.Is(err, crypto.ErrKeystoreUnavailable):
-		log.Warn("LLMSettings: 凭据不可用,跳过 API Key 读取", "error", err.Error())
-	case errors.Is(err, crypto.ErrSecretNotFound):
-		log.Debug("LLMSettings: 未配置 API Key")
-	default:
-		log.Warn("LLMSettings: 读取 API Key 失败", "error", err.Error())
-	}
-	return cfg
-}
-
 // ---------------------------------------------------------------------------
 // spec §9 —— 启动期 keystore fail-fast(Task 6;v1 与迁移链已整体删除)。
 // ---------------------------------------------------------------------------
@@ -267,6 +192,45 @@ func isV1SecretFile(path string) bool {
 	return bytes.Equal(head, legacySecretMagicV1)
 }
 
+// resolveKeyFilePath 决定 --keystore file 的 master key 文件路径:
+// --key-file 显式指定时原样使用(相对路径由 OS 按当前目录解析);
+// 否则与 DB 同目录的 keystore.key,让同一份数据的密钥跟着数据走。
+func resolveKeyFilePath(dbPath, keyFile string) string {
+	if keyFile != "" {
+		return keyFile
+	}
+	return filepath.Join(filepath.Dir(dbPath), "keystore.key")
+}
+
+// selectKeystore 按 --keystore 选择 master key 托管后端:
+//   - "auto"(或空值):平台实现;未注册(nil)时报错,不静默降级。
+//   - "file":master key 落在 keyPath 的文件后端,供无头服务器使用。
+//   - "secret-service":仅当平台实现确实是 Secret Service 时返回它;
+//     其它平台(Windows/Android/占位实现)直接报错,避免语义错位。
+//   - 其它取值:报错,不猜测用户意图。
+func selectKeystore(kind, keyPath string) (keystore.Keystore, error) {
+	switch kind {
+	case "auto", "":
+		ks := keystore.Current()
+		if ks == nil {
+			return nil, fmt.Errorf("%w: 平台 keystore 未注册(当前构建目标没有可用的密钥托管实现);"+
+				"无头服务器可用 `--keystore file --key-file <路径>` 启动", keystore.ErrUnavailable)
+		}
+		return ks, nil
+	case "file":
+		return keystore.NewFileKeystore(keyPath), nil
+	case "secret-service":
+		ks := keystore.Current()
+		if ks != nil && ks.Name() == "secret-service" {
+			return ks, nil
+		}
+		return nil, fmt.Errorf("%w: 当前平台没有可用的 secret-service 后端;"+
+			"无头服务器可用 `--keystore file --key-file <路径>` 启动", keystore.ErrUnavailable)
+	default:
+		return nil, fmt.Errorf("未知的 keystore 后端 %q(可选: auto、secret-service、file)", kind)
+	}
+}
+
 // bootstrapKeystore 是 spec §9 启动序列的决策函数(不退出),便于表驱动单测:
 //   - Available() 失败 → fail-fast(Review Focus #4:没有迁移等待分支——v1
 //     解密路径已随迁移链整体删除,磁盘上的 v1 文件不再可救回)。指引文案由
@@ -280,14 +244,14 @@ func isV1SecretFile(path string) bool {
 // 错误文本只含原因,不含密钥材料;warn 行同样不含任何凭据内容。
 func bootstrapKeystore(ks keystore.Keystore, secretDBPath string) error {
 	if ks == nil {
-		return fmt.Errorf("%w: 平台 keystore 未注册(当前构建目标没有可用的密钥托管实现)",
-			keystore.ErrUnavailable)
+		return fmt.Errorf("%w: 平台 keystore 未注册(当前构建目标没有可用的密钥托管实现)%s",
+			keystore.ErrUnavailable, headlessKeystoreHint(ks))
 	}
 	if err := ks.Available(); err != nil {
-		return fmt.Errorf("keystore 不可用: %w", err)
+		return withHeadlessKeystoreHint(ks, fmt.Errorf("keystore 不可用: %w", err))
 	}
 	if err := ks.EnsureMasterKey(); err != nil {
-		return fmt.Errorf("keystore 就绪但建立 master key 失败: %w", err)
+		return withHeadlessKeystoreHint(ks, fmt.Errorf("keystore 就绪但建立 master key 失败: %w", err))
 	}
 	if isV1SecretFile(secretDBPath) {
 		log.Warn("server: 检测到不再支持的 v1 凭据文件,请在设置中重置凭据")
@@ -295,9 +259,34 @@ func bootstrapKeystore(ks keystore.Keystore, secretDBPath string) error {
 	return nil
 }
 
+// headlessHint 是无头/服务器环境没有平台密钥托管时的替代启动方式提示。
+// 只给命令形状,不含任何密钥材料。
+const headlessHint = "；无头服务器可用 `--keystore file --key-file <路径>` 启动"
+
+// headlessKeystoreHint 返回提示后缀;已经选了 file 后端时不再提示(本就
+// 走的是文件托管,建议用同样的 flag 没有意义)。
+func headlessKeystoreHint(ks keystore.Keystore) string {
+	if ks != nil && ks.Name() == "file" {
+		return ""
+	}
+	return headlessHint
+}
+
+// withHeadlessKeystoreHint 给启动期 keystore 错误补上无头部署提示,
+// 错误链(%w)保持可 errors.Is / errors.As。
+func withHeadlessKeystoreHint(ks keystore.Keystore, err error) error {
+	hint := headlessKeystoreHint(ks)
+	if hint == "" {
+		return err
+	}
+	return fmt.Errorf("%w%s", err, hint)
+}
+
 // bootstrapApp 接线 SQLite → Settings → Clock → Backup → App 链。
+// ks 是启动期选定的 keystore,在 App 构造后、Secrets() 之前注入,
+// 保证凭据存储与启动期 fail-fast 校验用的是同一个后端。
 // 返回 App 和一个 cleanup 函数，后者关闭 DB 并反初始化时钟管理器。
-func bootstrapApp(dbPath string) (*httpapp.App, func(), error) {
+func bootstrapApp(dbPath string, ks keystore.Keystore) (*httpapp.App, func(), error) {
 	sqlite := storage.NewSqliteManager().Init(dbPath)
 	if err := sqlite.Open(); err != nil {
 		return nil, nil, fmt.Errorf("open sqlite: %w", err)
@@ -318,6 +307,7 @@ func bootstrapApp(dbPath string) (*httpapp.App, func(), error) {
 	// 备份可选——从持久化的 BackupConfig 重建;RebuildBackup 会回退到
 	// local 适配器，只有回退也失败时才返回错误（本进程禁用备份）。
 	a := httpapp.NewApp(clk, sm, sqlite, nil, dbPath)
+	a.Keystore = ks
 	// 尽早建凭据存储并接线 SettingsManager:Rebuild 及后续配置保存
 	// 路径都需要已接线的 secret store(Task 4 的凭据分流)。
 	_ = a.Secrets()

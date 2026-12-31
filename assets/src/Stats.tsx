@@ -9,6 +9,7 @@ import { getToday, getDaysAgo } from "./utils/formatters";
 import { Chart, registerables } from "chart.js";
 import type { ArcElement, ChartConfiguration, Plugin } from "chart.js";
 import { isPerfDebugEnabled, isWebViewRuntime, logError, logPerf } from "./utils/logger";
+import type { FocusStatsDTO, TaskStatsDTO } from "./types/tasks";
 
 interface StatsPageProps {
   onBackClick: () => void;
@@ -132,6 +133,8 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
   const [uiTimeRange, setUiTimeRange] = useState<TimeRange>("week");
   const [habits, setHabits] = useState<Habit[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [taskStats, setTaskStats] = useState<TaskStatsDTO | null>(null);
+  const [focusStats, setFocusStats] = useState<FocusStatsDTO | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedHabitId, setSelectedHabitId] = useState<number | null>(null);
   const [uiSelectedHabitId, setUiSelectedHabitId] = useState<number | null>(null);
@@ -259,6 +262,31 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
 
       setHabits(Array.isArray(habitsData) ? habitsData : []);
       setSessions(Array.isArray(sessionsData) ? sessionsData : []);
+
+      // 待办统计与专注分组统计：独立容错，接口缺失/失败不影响习惯统计渲染。
+      const range = startDate && endDate ? { from: startDate, to: endDate } : undefined;
+      let taskStatsData: TaskStatsDTO | null = null;
+      if (typeof client.getTaskStats === "function") {
+        try {
+          taskStatsData = await client.getTaskStats(range);
+        } catch (taskStatsError) {
+          console.error("[Stats] getTaskStats error:", taskStatsError);
+        }
+      }
+      setTaskStats(taskStatsData);
+
+      let focusStatsData: FocusStatsDTO | null = null;
+      if (typeof client.getFocusStats === "function") {
+        try {
+          focusStatsData = await client.getFocusStats({
+            ...(range ?? {}),
+            group_by: "task",
+          });
+        } catch (focusStatsError) {
+          console.error("[Stats] getFocusStats error:", focusStatsError);
+        }
+      }
+      setFocusStats(focusStatsData);
 
       const memoryInfo: Record<string, number> = {};
       const perfMemory = getPerformanceMemory();
@@ -847,6 +875,120 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
               <h3 className="text-sm text-base-content/60">{t("stats.completion_count")}</h3>
               <p className="text-2xl font-bold text-secondary">{totalSessions}</p>
             </div>
+          </div>
+        </div>
+
+        <div className="card my-surface-card" data-testid="todo-stats-card">
+          <div className="card-body p-4">
+            <h3 className="text-lg font-semibold mb-4">{t("stats.todo_section")}</h3>
+            {isLoading ? (
+              <div className="flex items-center justify-center py-6">
+                <span className="loading loading-spinner loading-lg"></span>
+              </div>
+            ) : !taskStats ? (
+              <div className="py-6 text-center text-base-content/50">{t("stats.no_data")}</div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="my-surface-card rounded-xl px-3 py-2">
+                    <h4 className="m-0 text-xs text-base-content/60">{t("stats.task_created")}</h4>
+                    <p
+                      className="m-0 text-2xl font-bold text-primary"
+                      data-testid="todo-stat-created"
+                    >
+                      {taskStats.created}
+                    </p>
+                  </div>
+                  <div className="my-surface-card rounded-xl px-3 py-2">
+                    <h4 className="m-0 text-xs text-base-content/60">{t("stats.task_completed")}</h4>
+                    <p
+                      className="m-0 text-2xl font-bold text-secondary"
+                      data-testid="todo-stat-completed"
+                    >
+                      {taskStats.completed}
+                    </p>
+                  </div>
+                  <div className="my-surface-card rounded-xl px-3 py-2">
+                    <h4 className="m-0 text-xs text-base-content/60">{t("stats.task_overdue_open")}</h4>
+                    <p
+                      className="m-0 text-2xl font-bold text-error"
+                      data-testid="todo-stat-overdue"
+                    >
+                      {taskStats.overdue_open}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div data-testid="todo-stats-projects">
+                    <h4 className="m-0 mb-2 text-sm font-medium">{t("stats.by_project")}</h4>
+                    {taskStats.by_project.length === 0 ? (
+                      <p className="m-0 text-sm text-base-content/50">{t("stats.no_data")}</p>
+                    ) : (
+                      <ul className="m-0 list-none space-y-1 p-0 text-sm">
+                        {taskStats.by_project.map((item) => (
+                          <li key={item.project_id} className="flex items-center justify-between gap-2">
+                            <span>{item.name}</span>
+                            <span className="text-base-content/60">
+                              {t("stats.completed_open", {
+                                completed: item.completed,
+                                open: item.open,
+                              })}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <div data-testid="todo-stats-tags">
+                    <h4 className="m-0 mb-2 text-sm font-medium">{t("stats.by_tag")}</h4>
+                    {taskStats.by_tag.length === 0 ? (
+                      <p className="m-0 text-sm text-base-content/50">{t("stats.no_data")}</p>
+                    ) : (
+                      <ul className="m-0 list-none space-y-1 p-0 text-sm">
+                        {taskStats.by_tag.map((item) => (
+                          <li key={item.tag_id} className="flex items-center justify-between gap-2">
+                            <span>{item.name}</span>
+                            <span className="text-base-content/60">
+                              {t("stats.completed_open", {
+                                completed: item.completed,
+                                open: item.open,
+                              })}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="card my-surface-card">
+          <div className="card-body p-4">
+            <h3 className="text-lg font-semibold mb-4">{t("stats.focus_by_task")}</h3>
+            {isLoading ? (
+              <div className="flex items-center justify-center py-6">
+                <span className="loading loading-spinner loading-lg"></span>
+              </div>
+            ) : !focusStats || focusStats.entries.length === 0 ? (
+              <div className="py-6 text-center text-base-content/50">{t("stats.no_data")}</div>
+            ) : (
+              <ul
+                className="m-0 list-none space-y-2 p-0 text-sm"
+                data-testid="todo-stats-focus"
+              >
+                {focusStats.entries.map((entry) => (
+                  <li key={entry.key} className="flex items-center justify-between gap-2">
+                    <span>{entry.label}</span>
+                    <span className="text-base-content/60">
+                      {formatSecondsAsHoursAndMinutes(entry.seconds)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
 

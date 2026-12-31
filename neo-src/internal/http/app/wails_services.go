@@ -82,6 +82,7 @@ func (s *TimerService) StartTimer(habitID *int64, mode string, workDuration int6
 
 	res, err := a.Timer.Start(timer.StartInput{
 		HabitID:      habitID,
+		TaskID:       nil,
 		Mode:         mode,
 		WorkDuration: workDuration,
 		RestDuration: restDuration,

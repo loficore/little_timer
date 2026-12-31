@@ -12,13 +12,15 @@ package http
 
 import (
 	"io/fs"
-	"os"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"little-timer/internal/http/app"
 	"little-timer/internal/http/handlers"
 	"little-timer/internal/http/middleware"
+	"little-timer/internal/mcp"
 )
 
 // NewRouter 创建并注册全部 HTTP 路由的 Gin 引擎。
@@ -44,7 +46,7 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	// ConflictGuard 全局作用域(Review focus,Task 3 / Task 8 复用):
 	//
 	//  - 下面这一行 `api.Use(middleware.RequireVersionForMutation())` 是
-	//    **所有** `/api/*` 路径(包括嵌套 group: /api/tasks、/api/aigtd、
+	//    **所有** `/api/*` 路径(包括嵌套 group: /api/tasks、
 	//    /api/schedule、/api/settings、...)共用的 mutation 闸门。任何
 	//    新增的 POST/PATCH/PUT/DELETE 端点都必须挂在 api 之下才能享受
 	//    该中间件;否则请求会绕过乐观锁校验。
@@ -55,7 +57,7 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	//    Access-Control-Allow-Headers 未列 if-match 而被拒)。两者缺失
 	//    即 400。
 	//
-	//  - 没有 version 语义的资源(创建新记录、scheduler run、LLM 设置
+	//  - 没有 version 语义的资源(创建新记录、scheduler run
 	//    等)用 `"0"` 作为合法的存在性 token——语义是"随便一个非空版本号
 	//    通过闸门",真正的乐观锁语义(0 行 → 409)由 storage 层
 	//    updateWithVersion / 新引入的 DeleteTask(version) /
@@ -64,6 +66,13 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	//  - 当前实现是 process-wide 单点风险:把所有 mutation 锁在一个闸门
 	//    后,version 解析失败全 400。后续如需豁免单端点,通过白名单显式
 	//    标记而非反注册中间件。
+	// MCP Streamable HTTP 端点：与 /api 共用 Bearer token 鉴权，不走
+	// ConflictGuard（工具入参自行携带 version）。
+	mcpSrv := mcp.NewServer(a)
+	r.Any("/mcp", middleware.Auth(a), gin.WrapH(sdk.NewStreamableHTTPHandler(
+		func(*http.Request) *sdk.Server { return mcpSrv }, nil,
+	)))
+
 	api := r.Group("/api")
 	api.Use(middleware.RequireVersionForMutation())
 
@@ -72,10 +81,10 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	registerTimer(api)
 	registerHabits(api)
 	registerSettings(api)
-	registerLLMSettings(api)
-	registerDailySweep(api)
 	registerTasks(api)
-	registerAIGtd(api)
+	registerProjects(api)
+	registerTags(api)
+	registerStats(api)
 	registerSchedule(api)
 	registerBackup(api)
 	registerCredentials(api)
@@ -88,17 +97,6 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 // registerVersion 注册 /api/version（只读构建信息，供 UI 显示版本号）。
 func registerVersion(g *gin.RouterGroup) {
 	g.GET("/version", handlers.VersionGet)
-}
-
-// registerDailySweep 注册 /api/settings/daily-sweep 与 /api/daily-sweep/*
-// 路由(v12,GTD Daily Sweep)。adopt / reject 由 Task 6 增量加入。
-func registerDailySweep(g *gin.RouterGroup) {
-	g.GET("/settings/daily-sweep", handlers.DailySweepSettingsGet)
-	g.PUT("/settings/daily-sweep", handlers.DailySweepSettingsUpdate)
-	g.POST("/daily-sweep/start", handlers.DailySweepStart)
-	g.GET("/daily-sweep/today", handlers.DailySweepToday)
-	g.POST("/daily-sweep/adopt", handlers.DailySweepAdopt)
-	g.POST("/daily-sweep/reject", handlers.DailySweepReject)
 }
 
 // 计时器路由。
@@ -150,21 +148,15 @@ func registerSettings(g *gin.RouterGroup) {
 	g.POST("/settings", handlers.SettingsUpdate)
 }
 
-// LLM 设置路由。
-
-func registerLLMSettings(g *gin.RouterGroup) {
-	sg := g.Group("/settings/llm")
-	sg.GET("", handlers.LLMSettingsGet)
-	sg.PUT("", handlers.LLMSettingsUpdate)
-	sg.POST("/test", handlers.LLMSettingsTest)
-}
-
 // 任务路由。
 
 func registerTasks(g *gin.RouterGroup) {
 	tg := g.Group("/tasks")
 	tg.GET("", handlers.TaskList)
 	tg.POST("", handlers.TaskCreate)
+	// 导入导出必须注册在 /:id 之前，否则 Gin 路由冲突。
+	tg.GET("/export", handlers.TasksExport)
+	tg.POST("/import", handlers.TasksImport)
 	tg.GET("/:id", handlers.TaskGet)
 	tg.PATCH("/:id", handlers.TaskUpdate)
 	tg.PATCH("/:id/scores", handlers.TaskScoresUpdate)
@@ -174,18 +166,31 @@ func registerTasks(g *gin.RouterGroup) {
 	tg.DELETE("/:id/subtasks/:sub_id", handlers.SubtaskDelete)
 }
 
-// AI GTD 路由。
+// 项目路由。
 
-func registerAIGtd(g *gin.RouterGroup) {
-	ag := g.Group("/aigtd")
-	ag.POST("/capture", handlers.AIGtdCapture)
-	ag.POST("/reparse/:task_id", handlers.AIGtdReparse)
-	ag.GET("/jobs", handlers.AIGtdJobs)
-	// 测试端点（注入固定 LLM 响应/模拟 5xx）只在显式开启时注册。
-	// e2e:Playwright webServer 启动时设置 LITTLE_TIMER_TEST_ENDPOINTS=1。
-	if os.Getenv("LITTLE_TIMER_TEST_ENDPOINTS") == "1" {
-		ag.POST("/_test/prompt", handlers.AIGtdTestPrompt)
-	}
+func registerProjects(g *gin.RouterGroup) {
+	pg := g.Group("/projects")
+	pg.GET("", handlers.ProjectList)
+	pg.POST("", handlers.ProjectCreate)
+	pg.PATCH("/:id", handlers.ProjectUpdate)
+	pg.DELETE("/:id", handlers.ProjectDelete)
+}
+
+// 标签路由。
+
+func registerTags(g *gin.RouterGroup) {
+	tg := g.Group("/tags")
+	tg.GET("", handlers.TagList)
+	tg.POST("", handlers.TagCreate)
+	tg.DELETE("/:id", handlers.TagDelete)
+}
+
+// 统计路由（只读）。
+
+func registerStats(g *gin.RouterGroup) {
+	sg := g.Group("/stats")
+	sg.GET("/tasks", handlers.StatsTasks)
+	sg.GET("/focus", handlers.StatsFocus)
 }
 
 // Scheduler 路由(Task 6):挂在 /api 路由组,继承 ConflictGuard。
@@ -224,6 +229,8 @@ func registerBackup(g *gin.RouterGroup) {
 func registerCredentials(g *gin.RouterGroup) {
 	g.GET("/credentials/status", handlers.CredentialsStatus)
 	g.POST("/credentials/reset", handlers.CredentialsReset)
+	// 主动唤起系统密钥环的原生解锁对话框(KWallet / gnome-keyring)。
+	g.POST("/credentials/unlock", handlers.CredentialsUnlock)
 }
 
 // 壁纸路由。

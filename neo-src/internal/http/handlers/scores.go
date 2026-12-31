@@ -6,8 +6,7 @@
 // 乐观锁:优先 middleware.GetVersion(c)(来自 `If-Match` header,或
 // ConflictGuard 从 body 解析的 version);仅当它为 0 时回退 body.version。
 //
-// context_tag 兜底命中时,operation 返回 warning,这里转成 X-LLM-Warning
-// 响应头提示前端 / LLM 客户端。
+// context_tag 非枚举值由 operation 兜底为 general 后落库。
 package handlers
 
 import (
@@ -47,7 +46,7 @@ func TaskScoresUpdate(c *gin.Context) {
 		version = body.Version
 	}
 
-	task, warning, err := taskOps(a).PatchScores(id, tasks.ScoresPatch{
+	task, err := taskOps(a).PatchScores(id, tasks.ScoresPatch{
 		PriorityScore:  body.PriorityScore,
 		UrgencyScore:   body.UrgencyScore,
 		EnergyRequired: body.EnergyRequired,
@@ -72,9 +71,6 @@ func TaskScoresUpdate(c *gin.Context) {
 		// 非类型化错误:与重构前一致,只回 {"error": ...}。
 		c.JSON(500, gin.H{"error": err.Error()})
 		return
-	}
-	if warning != "" {
-		c.Header("X-LLM-Warning", warning)
 	}
 	c.JSON(200, taskDTOFromRow(&task))
 }

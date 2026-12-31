@@ -4,18 +4,20 @@ import { TimerPage } from "./TimerPage";
 import { HabitsPage } from "./HabitsPage";
 import { SettingsPage } from "./Settings.tsx";
 import { StatsPage } from "./Stats.tsx";
-import { AIGtdPage } from "./AIGtdPage";
+import { TasksPage } from "./TasksPage";
 import { PlanPage } from "./PlanPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ToastContainer, showToast } from "./components/common/Toast";
+import { KeystoreUnlockModal } from "./components/settings/KeystoreUnlockModal";
 import { getFrontendLogLevel, isPerfDebugEnabled, isWebViewRuntime, logError, logLifecycle, logPerf } from "./utils/logger";
 import { useAppSettings, logWallpaperDebug } from "./hooks/useAppSettings";
-import { resolveWallpaperUrl, WALLPAPER_FALLBACK_GRADIENT } from "./utils/constants";
+import { useCredentialStatus } from "./hooks/useCredentialStatus";
+import { resolveWallpaperUrl } from "./utils/constants";
 import { t } from "./utils/i18n";
 import { capabilities, type PlatformCapabilities } from "./utils/platformApi";
-import { TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, SparklesIconComponent, CalendarIcon } from "./utils/icons";
+import { TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, CalendarIcon, CheckIconComponent } from "./utils/icons";
 
-type Page = "timer" | "habits" | "aigtd" | "plan" | "stats" | "settings";
+type Page = "timer" | "habits" | "tasks" | "plan" | "stats" | "settings";
 
 /**
  * 页面 → 能力字段。当前页能力被收回时回退 timer，避免渲染不可用的页面。
@@ -23,7 +25,7 @@ type Page = "timer" | "habits" | "aigtd" | "plan" | "stats" | "settings";
 const PAGE_CAPABILITY: Record<Page, keyof PlatformCapabilities> = {
   timer: "timer",
   habits: "habits",
-  aigtd: "tasks",
+  tasks: "tasks",
   plan: "schedule",
   stats: "habits",
   settings: "settings",
@@ -52,6 +54,13 @@ export const App = () => {
   const page: Page = capabilities[PAGE_CAPABILITY[rawPage]] ? rawPage : "timer";
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { settings, normalizeWallpaper, updateSettings } = useAppSettings();
+  // 启动即检查系统密钥环是否锁定，锁定则在任意页面弹出解锁引导。
+  const {
+    status: credentialStatus,
+    unlocking: credentialUnlocking,
+    error: credentialUnlockError,
+    unlock: unlockCredentials,
+  } = useCredentialStatus();
   const previousErrorToastRef = useRef<string | null>(null);
 
   const navigateTo = (newPage: Page) => {
@@ -105,6 +114,7 @@ export const App = () => {
     const html = document.documentElement;
 
     if (!wp) {
+      html.classList.remove("has-wallpaper");
       html.style.background = "";
       html.style.backgroundColor = "";
       html.style.backgroundImage = "";
@@ -115,6 +125,7 @@ export const App = () => {
     }
 
     if (wp.startsWith("linear") || wp.startsWith("#")) {
+      html.classList.remove("has-wallpaper");
       html.style.backgroundImage = "";
       html.style.background = wp;
       try {
@@ -125,18 +136,15 @@ export const App = () => {
     }
 
     // 图片壁纸：直接设 background-image，不再用 new Image() 预探测一遍
-    // （那次探测会额外解码一份位图）。两层背景：图片在上、回退渐变在下 ——
-    // 图片 404 时由渐变层兜底（不会出现白屏/闪黑），background-color 再兜
-    // 一层底色。整页不滚动，attachment 用 scroll 即少一层合成。
+    // （那次探测会额外解码一份位图）。图片 404 时露出的底色由 CSS 类
+    // html.has-wallpaper 提供（background-color: var(--bg-primary)），
+    // 随主题即时变化，不会停在设置壁纸时的旧主题色。
+    // 整页不滚动，attachment 用 scroll 即少一层合成。
     const imgUrl = resolveWallpaperUrl(wp);
-    // 兜底底色取当前主题的 --bg-primary（浏览器里解析成具体色值）；解析不到
-    // 时退回 var() 引用，交给样式表兜。
-    const fallbackColor = getComputedStyle(html)
-      .getPropertyValue("--bg-primary")
-      .trim();
+    html.classList.add("has-wallpaper");
     html.style.background = "";
-    html.style.backgroundColor = fallbackColor || "var(--bg-primary)";
-    html.style.backgroundImage = `url(${imgUrl}), ${WALLPAPER_FALLBACK_GRADIENT}`;
+    html.style.backgroundColor = "";
+    html.style.backgroundImage = `url(${imgUrl})`;
     html.style.backgroundSize = "cover";
     html.style.backgroundPosition = "center";
     html.style.backgroundAttachment = "scroll";
@@ -223,7 +231,7 @@ export const App = () => {
             {page === "stats" && (
               <StatsPage onBackClick={() => navigateTo("timer")} />
             )}
-            {page === "aigtd" && <AIGtdPage />}
+            {page === "tasks" && <TasksPage />}
             {page === "plan" && <PlanPage />}
             {page === "settings" && (
               <SettingsPage
@@ -237,6 +245,13 @@ export const App = () => {
       </div>
 
       <ToastContainer />
+
+      <KeystoreUnlockModal
+        status={credentialStatus}
+        unlocking={credentialUnlocking}
+        error={credentialUnlockError}
+        onUnlock={unlockCredentials}
+      />
 
       {/* 底部导航 - 移动端 */}
       <nav
@@ -267,13 +282,13 @@ export const App = () => {
         {capabilities.tasks && (
           <button
             type="button"
-            data-testid="nav-aigtd"
-            aria-current={page === "aigtd" ? "page" : undefined}
-            className={`my-bottom-nav-item ${page === "aigtd" ? "active" : ""}`}
-            onClick={() => navigateTo("aigtd")}
+            data-testid="nav-tasks"
+            aria-current={page === "tasks" ? "page" : undefined}
+            className={`my-bottom-nav-item ${page === "tasks" ? "active" : ""}`}
+            onClick={() => navigateTo("tasks")}
           >
-            <SparklesIconComponent className="h-5 w-5" />
-            <span className="btm-nav-label">{t("aigtd.nav_label_short")}</span>
+            <CheckIconComponent className="h-5 w-5" />
+            <span className="btm-nav-label">{t("tasks.nav_label_short")}</span>
           </button>
         )}
         {capabilities.schedule && (

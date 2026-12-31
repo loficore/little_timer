@@ -83,6 +83,12 @@ func (m *memStore) DeleteMasterKey() error {
 	return nil
 }
 
+// Locked 恒 (false, nil):测试用内存后端没有锁定态。
+func (m *memStore) Locked() (bool, error) { return false, nil }
+
+// Unlock 为 no-op:测试用内存后端没有锁可解。
+func (m *memStore) Unlock() error { return nil }
+
 func (m *memStore) Seal(plaintext []byte) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

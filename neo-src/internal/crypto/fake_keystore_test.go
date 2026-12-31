@@ -121,3 +121,9 @@ func (f *fakeKeystore) DeleteMasterKey() error {
 	delete(f.items, fakeMasterKeyItem)
 	return nil
 }
+
+// Locked 恒 false:替身没有"锁定态"。
+func (f *fakeKeystore) Locked() (bool, error) { return false, nil }
+
+// Unlock 为 no-op。
+func (f *fakeKeystore) Unlock() error { return nil }

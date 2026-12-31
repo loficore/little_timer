@@ -24,16 +24,19 @@ import type {
   AppVersionInfo,
 } from "../types/api";
 import type {
+    FocusStatsDTO,
+    ImportResultDTO,
+    ProjectDTO,
+    TagDTO,
+    TaskCreateInput,
     TaskDTO,
+    TaskListFilter,
+    TaskPatch,
+    TaskStatsDTO,
     SubtaskDTO,
-    LLMSettingsDTO,
     SchedulerPlan,
     ScheduleApplyPlacement,
-    DailySweepToday,
-    DailySweepSettings,
-    ReviewProposal,
-    TestConnectionResult,
-} from "../types/aigtd";
+} from "../types/tasks";
 import type { PlatformApi, TaskScoresPatch } from "./platformApi";
 
 /**
@@ -51,10 +54,61 @@ import type { PlatformApi, TaskScoresPatch } from "./platformApi";
  * 不复用普通 Error(仅 message 含 "409"),保证 instanceof 判定稳。
  */
 export class VersionConflictError extends Error {
-    constructor(message = "version conflict") {
+    /** 后端 409 响应里的稳定 code（version_conflict / task_blocked），无 body 时缺省。 */
+    readonly code?: string;
+
+    constructor(message = "version conflict", code?: string) {
         super(message);
         this.name = "VersionConflictError";
+        this.code = code;
     }
+}
+
+/**
+ * ApiError —— 非 2xx 且非 409 的响应错误，保留 HTTP status 与后端稳定 code，
+ * 供上层把业务错误（如 tag_name_taken）翻成用户文案而非直接弹原始 HTTP 文本。
+ */
+export class ApiError extends Error {
+    readonly status: number;
+    readonly code?: string;
+
+    /** @param message 错误信息 @param status HTTP 状态码 @param code 后端稳定错误 code */
+    constructor(message: string, status: number, code?: string) {
+        super(message);
+        this.name = "ApiError";
+        this.status = status;
+        this.code = code;
+    }
+}
+
+/**
+ * responseError —— 非 2xx 响应的统一错误构造（唯一出口）。
+ *
+ * 409 一律映射为 VersionConflictError（保留后端 code 供上层区分
+ * version_conflict / task_blocked / project_name_taken），其余映射为 ApiError
+ * （同样保留 status 与 code）。fetchJson / request /
+ * 其它 raw fetch 路径共用，避免各方法各自复制一遍 409 判断。
+ */
+async function responseError(res: Response): Promise<Error> {
+    const body = await res.text();
+    let code: string | undefined;
+    try {
+        const parsed: unknown = JSON.parse(body);
+        if (
+            parsed &&
+            typeof parsed === "object" &&
+            "code" in parsed &&
+            typeof (parsed as { code?: unknown }).code === "string"
+        ) {
+            code = (parsed as { code: string }).code;
+        }
+    } catch {
+        // body 可能为空或非 JSON，沿用默认错误信息
+    }
+    if (res.status === 409) {
+        return new VersionConflictError("version conflict", code);
+    }
+    return new ApiError(`HTTP ${res.status}: ${body}`, res.status, code);
 }
 
 /**
@@ -105,7 +159,14 @@ export class APIClient implements PlatformApi {
     private async fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
         const res = await fetch(url, this.ensureMutationVersion(options));
         if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+            throw await responseError(res);
+        }
+        // 204 No Content 没有 body：res.json() 会抛 "Unexpected end of JSON
+        // input"（Firefox: "JSON.parse: unexpected end of data at line 1 column
+        // 1 of the JSON data"），把一次**成功**的写操作报成失败。这里对无内容
+        // 响应直接返回 undefined，由调用方按 void 消费。
+        if (res.status === 204) {
+            return undefined as T;
         }
         return res.json() as Promise<T>;
     }
@@ -119,7 +180,7 @@ export class APIClient implements PlatformApi {
     private async request(url: string, options?: RequestInit): Promise<void> {
         const res = await fetch(url, this.ensureMutationVersion(options));
         if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+            throw await responseError(res);
         }
     }
 
@@ -167,6 +228,7 @@ export class APIClient implements PlatformApi {
     /**
      * 开始计时器
      * @param {number} [habitId] 习惯 ID（可选）
+     * @param {TimerStartOptions} [options] 计时配置（可选，含关联任务 taskId）
      * @returns {Promise<TimerStartResult>} 返回一个 Promise，表示操作完成
      */
     async startTimer(habitId?: number, options?: TimerStartOptions): Promise<TimerStartResult> {
@@ -177,6 +239,8 @@ export class APIClient implements PlatformApi {
             if (options.workDuration) body.work_duration = options.workDuration;
             if (options.restDuration) body.rest_duration = options.restDuration;
             if (options.loopCount) body.loop_count = options.loopCount;
+            // 关联的待办任务（后端校验任务存在，不存在返回 400）。
+            if (options.taskId) body.task_id = options.taskId;
         }
         return this.fetchJson<TimerStartResult>(`${this.baseUrl}/api/start`, {
             method: "POST",
@@ -487,18 +551,25 @@ export class APIClient implements PlatformApi {
 
     /**
      * 重置凭据：删除系统密钥环中的主密钥并清空全部凭据。
-     * 破坏性操作，用户需重新填写 LLM Key 与备份凭据。
+     * 破坏性操作，用户需重新填写 API Key 与备份凭据。
      */
     async resetCredentials(): Promise<void> {
         await this.request(`${this.baseUrl}/api/credentials/reset`, { method: "POST" });
     }
 
     /**
-     * 锁定凭证
-     * @returns 返回含成功状态的 Promise
+     * 触发系统密钥环的原生解锁对话框（KWallet / gnome-keyring）。
+     *
+     * 后端 `POST /api/credentials/unlock` 走 XDG Secret Service 的 Prompt
+     * 协议：集合被锁定时 daemon 交回一个 Prompt 对象，调用它就会让桌面弹出
+     * 自己的解锁界面（KDE 上即 KWallet 的钱包解锁框）。成功返回最新凭据状态
+     * （`locked=false`）；用户取消或仍锁定 → 409 `unlock_failed`。
+     *
+     * 只有需要交互解锁的后端（secret-service）会真的弹框；file / android /
+     * windows 后端没有"锁"这个概念，直接返回当前状态。
      */
-    async lockCredentials(): Promise<{ success: boolean }> {
-        return this.fetchJson<{ success: boolean }>(`${this.baseUrl}/api/backup/lock`, {
+    async unlockCredentials(): Promise<CredentialStatus> {
+        return this.fetchJson<CredentialStatus>(`${this.baseUrl}/api/credentials/unlock`, {
             method: "POST",
         });
     }
@@ -578,58 +649,33 @@ export class APIClient implements PlatformApi {
         });
     }
 
-    // ===== AI GTD =====
+    // ===== 待办 =====
 
-    /** 提交一条随手记 → 异步拆解。返回 task_id。
+    /**
+     * 列出任务（可按筛选条件过滤）。
      *
-     *  v11:ConflictGuard 要求所有 mutation 带 version。capture 是创建场景,
-     *  任务尚未存在,带 `If-Match: "0"` + body version=0 满足中间件即可。
+     * 筛选字段与后端 `GET /api/tasks` 的 query 参数一一对应；缺省字段
+     * 不下发，由后端按自己的默认值处理。
      */
-    async captureAIGtd(rawText: string, source?: string): Promise<{ task_id: number }> {
-        return this.fetchJson<{ task_id: number }>(`${this.baseUrl}/api/aigtd/capture`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "If-Match": '"0"',
-            },
-            body: JSON.stringify({ version: 0, raw_text: rawText, source: source ?? "manual" }),
-        });
-    }
-
-    /** 重新解析一个 task(可选覆盖原文)。
-     *
-     *  v11:ConflictGuard 要求 version;reparse 若带 newRawText 走 storage.UpdateTask
-     *  乐观锁校验,不带则 handler 忽略 version,但中间件仍要求。统一 required。
-     */
-    async reparseAIGtd(taskId: number, version: number, newRawText?: string): Promise<{ job_id: number }> {
-        return this.fetchJson<{ job_id: number }>(`${this.baseUrl}/api/aigtd/reparse/${taskId}`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "If-Match": `"${version}"`,
-            },
-            body: JSON.stringify({
-                version,
-                ...(newRawText ? { raw_text: newRawText } : {}),
-            }),
-        });
-    }
-
-    /** 查询任务当前 AI 处理状态。 */
-    async getAIGtdJob(taskId: number): Promise<{
-        task_id: number;
-        ai_status: string;
-        ai_error?: string;
-        latest_job_id?: number;
-        attempts?: number;
-    }> {
-        return this.fetchJson(`${this.baseUrl}/api/aigtd/jobs?task_id=${taskId}`);
-    }
-
-    /** 列出顶层任务(可按状态过滤)。 */
-    async listTasks(status?: string): Promise<TaskDTO[]> {
-        const q = status ? `?status=${encodeURIComponent(status)}` : "";
-        return this.fetchJson<TaskDTO[]>(`${this.baseUrl}/api/tasks${q}`);
+    async listTasks(filter?: TaskListFilter): Promise<TaskDTO[]> {
+        const params = new URLSearchParams();
+        if (filter) {
+            if (filter.status !== undefined) params.set("status", filter.status);
+            if (filter.parent_id !== undefined) params.set("parent_id", String(filter.parent_id));
+            if (filter.project_id !== undefined) params.set("project_id", String(filter.project_id));
+            if (filter.tag !== undefined) params.set("tag", filter.tag);
+            if (filter.q !== undefined) params.set("q", filter.q);
+            if (filter.due_from !== undefined) params.set("due_from", filter.due_from);
+            if (filter.due_to !== undefined) params.set("due_to", filter.due_to);
+            if (filter.scheduled_from !== undefined) params.set("scheduled_from", String(filter.scheduled_from));
+            if (filter.scheduled_to !== undefined) params.set("scheduled_to", String(filter.scheduled_to));
+            if (filter.blocked !== undefined) params.set("blocked", String(filter.blocked));
+            if (filter.include_archived !== undefined) params.set("include_archived", String(filter.include_archived));
+            if (filter.limit !== undefined) params.set("limit", String(filter.limit));
+            if (filter.offset !== undefined) params.set("offset", String(filter.offset));
+        }
+        const qs = params.toString();
+        return this.fetchJson<TaskDTO[]>(`${this.baseUrl}/api/tasks${qs ? `?${qs}` : ""}`);
     }
 
     /** 取单条任务(含子任务)。 */
@@ -637,28 +683,32 @@ export class APIClient implements PlatformApi {
         return this.fetchJson<TaskDTO>(`${this.baseUrl}/api/tasks/${id}`);
     }
 
-    /** 直接创建任务(不经过 AI)。
+    /**
+     * 直接创建任务。
      *
      *  v11:ConflictGuard 要求 mutation 带 version。create 任务尚未存在,
      *  带 `If-Match: "0"` + body version=0 满足中间件。
      */
-    async createTask(title: string, notes?: string): Promise<TaskDTO> {
+    async createTask(input: TaskCreateInput): Promise<TaskDTO> {
         return this.fetchJson<TaskDTO>(`${this.baseUrl}/api/tasks`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
                 "If-Match": '"0"',
             },
-            body: JSON.stringify({ version: 0, title, notes }),
+            body: JSON.stringify({ version: 0, ...input }),
         });
     }
 
-    /** 局部更新任务(指针语义)。
+    /**
+     * 局部更新任务(指针语义)。
      *
      *  v11:patch 必须包含 version(从 task.version 读取),既走 If-Match header
      *  也回填到 body,handler 通过 middleware.GetVersion(c) 取值做乐观锁。
+     *
+     *  tags 传标签名数组(后端按名称全量替换);传 null 清空标签。
      */
-    async updateTask(id: number, patch: Partial<TaskDTO>): Promise<TaskDTO> {
+    async updateTask(id: number, patch: TaskPatch): Promise<TaskDTO> {
         const { version } = patch;
         const headers: Record<string, string> = { "Content-Type": "application/json" };
         if (typeof version === "number") {
@@ -746,12 +796,12 @@ export class APIClient implements PlatformApi {
      *  优先 If-Match header(ETag 风格,handler 优先级 > body)。
      *  body 仍然带 version,作为 fallback 满足中间件的 body-peek 探测。
      *  409 由后端返回 `{"code":"version_conflict"}`,此处统一抛 VersionConflictError
-     *  供上层 (useAITasks.patchScores / ScoreEditPanel) 做有界重试或冲突横幅。
+     *  供上层 (ScoreEditPanel) 做有界重试或冲突横幅。
      */
     async patchTaskScores(id: number, body: TaskScoresPatch): Promise<TaskDTO> {
         const { version, ...fields } = body;
         const payload = { version, ...fields };
-        const res = await fetch(`${this.baseUrl}/api/tasks/${id}/scores`, {
+        return this.fetchJson<TaskDTO>(`${this.baseUrl}/api/tasks/${id}/scores`, {
             method: "PATCH",
             headers: {
                 "Content-Type": "application/json",
@@ -759,115 +809,142 @@ export class APIClient implements PlatformApi {
             },
             body: JSON.stringify(payload),
         });
-        if (res.status === 409) {
-            throw new VersionConflictError();
-        }
-        if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-        }
-        return res.json() as Promise<TaskDTO>;
     }
 
-    /** 读 LLM 设置。 */
-    async getLLMSettings(): Promise<LLMSettingsDTO> {
-        return this.fetchJson<LLMSettingsDTO>(`${this.baseUrl}/api/settings/llm`);
+    // ===== 项目 / 标签 =====
+
+    /**
+     * 项目列表。
+     *
+     * include_archived 缺省不下发（后端默认不含归档项目）。
+     */
+    async listProjects(includeArchived?: boolean): Promise<ProjectDTO[]> {
+        const qs =
+            includeArchived === undefined ? "" : `?include_archived=${includeArchived ? "true" : "false"}`;
+        return this.fetchJson<ProjectDTO[]>(`${this.baseUrl}/api/projects${qs}`);
     }
 
-    /** 写 LLM 设置(任意字段可选)。 */
-    async updateLLMSettings(patch: {
-        provider?: "openai_compat" | "anthropic";
-        base_url?: string;
-        model?: string;
-        max_tokens?: number;
-        timeout_seconds?: number;
-        api_key?: string;
-        clear_key?: boolean;
-    }): Promise<LLMSettingsDTO> {
-        return this.fetchJson<LLMSettingsDTO>(`${this.baseUrl}/api/settings/llm`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(patch),
+    /** 创建项目。新建实体还没有版本，用 `If-Match: "0"` 过闸门。 */
+    async createProject(input: {
+        name: string;
+        color?: string;
+        order_index?: number;
+    }): Promise<ProjectDTO> {
+        return this.fetchJson<ProjectDTO>(`${this.baseUrl}/api/projects`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "If-Match": '"0"',
+            },
+            body: JSON.stringify(input),
         });
+    }
+
+    /** 更新项目（含归档）。version 走 If-Match header 做乐观锁。 */
+    async updateProject(
+        id: number,
+        patch: { name?: string; color?: string; order_index?: number; archived?: boolean },
+        version: number,
+    ): Promise<ProjectDTO> {
+        return this.fetchJson<ProjectDTO>(`${this.baseUrl}/api/projects/${id}`, {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+                "If-Match": `"${version}"`,
+            },
+            body: JSON.stringify({ ...patch, version }),
+        });
+    }
+
+    /** 删除项目。version 走 If-Match header 做乐观锁。 */
+    async deleteProject(id: number, version: number): Promise<void> {
+        await this.request(`${this.baseUrl}/api/projects/${id}`, {
+            method: "DELETE",
+            headers: { "If-Match": `"${version}"` },
+        });
+    }
+
+    /** 标签列表。 */
+    async listTags(): Promise<TagDTO[]> {
+        return this.fetchJson<TagDTO[]>(`${this.baseUrl}/api/tags`);
+    }
+
+    /** 创建标签。颜色缺省时由后端取默认色。 */
+    async createTag(input: { name: string; color?: string }): Promise<TagDTO> {
+        return this.fetchJson<TagDTO>(`${this.baseUrl}/api/tags`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "If-Match": '"0"',
+            },
+            body: JSON.stringify(input),
+        });
+    }
+
+    /** 删除标签。version 走 If-Match header 做乐观锁。 */
+    async deleteTag(id: number, version: number): Promise<void> {
+        await this.request(`${this.baseUrl}/api/tags/${id}`, {
+            method: "DELETE",
+            headers: { "If-Match": `"${version}"` },
+        });
+    }
+
+    // ===== 导入导出 / 统计 =====
+
+    /**
+     * 导出任务。
+     *
+     * 后端按 format 返回 JSON 或 Markdown —— 两种都是**文本**，所以这里
+     * 读 text() 而不是 json()（json 走 json() 会把对象化，调用方要的是
+     * 可直接落盘的文件内容）。
+     */
+    async exportTasks(format: "json" | "markdown"): Promise<string> {
+        const res = await fetch(
+            `${this.baseUrl}/api/tasks/export?format=${encodeURIComponent(format)}`,
+        );
+        if (!res.ok) {
+            throw await responseError(res);
+        }
+        return res.text();
     }
 
     /**
-     * 测试 LLM 连通性:POST /api/settings/llm/test。
+     * 导入任务（只新增不覆盖）。
      *
-     * 传当前表单值(未保存也能测);api_key 留空表示沿用已保存的 Key。
-     * 业务失败(Key 错、模型名不存在)以 ok=false + error 返回,不抛异常。
+     * 逐条错误不改变 HTTP 状态码，错误明细在返回值的 errors 里。
      */
-    async testLLMSettings(patch: {
-        provider?: "openai_compat" | "anthropic";
-        base_url?: string;
-        model?: string;
-        max_tokens?: number;
-        timeout_seconds?: number;
-        api_key?: string;
-    }): Promise<TestConnectionResult> {
-        return this.fetchJson<TestConnectionResult>(`${this.baseUrl}/api/settings/llm/test`, {
+    async importTasks(format: "json" | "markdown", data: string): Promise<ImportResultDTO> {
+        return this.fetchJson<ImportResultDTO>(`${this.baseUrl}/api/tasks/import`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(patch),
-        });
-    }
-
-    // ===== GTD Daily Sweep / Review (v12) =====
-
-    /** 手动触发一次 review:POST /api/daily-sweep/start → { job_ids }。 */
-    async startDailySweep(): Promise<{ job_ids: number[] }> {
-        return this.fetchJson<{ job_ids: number[] }>(`${this.baseUrl}/api/daily-sweep/start`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({}),
-        });
-    }
-
-    /** 拉当日 review 提议:GET /api/daily-sweep/today。 */
-    async getDailySweepToday(): Promise<DailySweepToday> {
-        return this.fetchJson<DailySweepToday>(`${this.baseUrl}/api/daily-sweep/today`);
-    }
-
-    /** 采纳一条提议:POST /api/daily-sweep/adopt(幂等;409 = version 冲突)。 */
-    async adoptDailySweep(body: {
-        change_id: string;
-        ai_job_id: number;
-        version: number;
-        proposal: ReviewProposal;
-    }): Promise<{ task_id: number; version_after: number; idempotent?: boolean }> {
-        return this.fetchJson<{ task_id: number; version_after: number; idempotent?: boolean }>(
-            `${this.baseUrl}/api/daily-sweep/adopt`,
-            {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
+            headers: {
+                "Content-Type": "application/json",
+                "If-Match": '"0"',
             },
-        );
-    }
-
-    /** 拒绝一条提议:POST /api/daily-sweep/reject → 204。 */
-    async rejectDailySweep(body: { change_id: string }): Promise<void> {
-        return this.request(`${this.baseUrl}/api/daily-sweep/reject`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
+            body: JSON.stringify({ format, data }),
         });
     }
 
-    /** 读 Daily Sweep 设置。 */
-    async getDailySweepSettings(): Promise<DailySweepSettings> {
-        return this.fetchJson<DailySweepSettings>(`${this.baseUrl}/api/settings/daily-sweep`);
+    /** 待办统计。日期范围缺省时由后端取近 30 天。 */
+    async getTaskStats(range?: { from?: string; to?: string }): Promise<TaskStatsDTO> {
+        const params = new URLSearchParams();
+        if (range?.from !== undefined) params.set("from", range.from);
+        if (range?.to !== undefined) params.set("to", range.to);
+        const qs = params.toString();
+        return this.fetchJson<TaskStatsDTO>(`${this.baseUrl}/api/stats/tasks${qs ? `?${qs}` : ""}`);
     }
 
-    /** 写 Daily Sweep 设置(字段可选)。非法时间后端 400 daily_sweep.invalid_time。 */
-    async updateDailySweepSettings(patch: {
-        enabled?: boolean;
-        time?: string;
-    }): Promise<DailySweepSettings> {
-        return this.fetchJson<DailySweepSettings>(`${this.baseUrl}/api/settings/daily-sweep`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(patch),
-        });
+    /** 专注统计。group_by 缺省时后端按 task 分组。 */
+    async getFocusStats(params: {
+        from?: string;
+        to?: string;
+        group_by?: "task" | "project" | "day";
+    }): Promise<FocusStatsDTO> {
+        const query = new URLSearchParams();
+        if (params.from !== undefined) query.set("from", params.from);
+        if (params.to !== undefined) query.set("to", params.to);
+        if (params.group_by !== undefined) query.set("group_by", params.group_by);
+        const qs = query.toString();
+        return this.fetchJson<FocusStatsDTO>(`${this.baseUrl}/api/stats/focus${qs ? `?${qs}` : ""}`);
     }
 
     // ===== Scheduler (Task 9) =====
@@ -907,14 +984,13 @@ export class APIClient implements PlatformApi {
      * version 冲突 → 后端 409 全事务回滚,这里抛 VersionConflictError 供上层
      * 展示冲突并刷新。
      *
-     * 该端点需要识别 409 语义,而 `fetchJson` 只抛普通 Error(拿不到 status),
-     * 故与 `patchTaskScores` 一样用 raw fetch;raw 路径需手动补 ConflictGuard
-     * 要求的 `If-Match`(scheduler 无 per-resource 版本语义,送 `"0"`)。
+     * `fetchJson` 统一把 409 映射成 VersionConflictError；显式补 ConflictGuard
+     * 要求的 `If-Match`（scheduler 无 per-resource 版本语义，送 `"0"`）。
      */
     async applySchedulePlacements(
         placements: ScheduleApplyPlacement[],
     ): Promise<{ applied: number }> {
-        const res = await fetch(`${this.baseUrl}/api/schedule/apply`, {
+        return this.fetchJson<{ applied: number }>(`${this.baseUrl}/api/schedule/apply`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -922,12 +998,5 @@ export class APIClient implements PlatformApi {
             },
             body: JSON.stringify({ placements }),
         });
-        if (res.status === 409) {
-            throw new VersionConflictError();
-        }
-        if (!res.ok) {
-            throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-        }
-        return res.json() as Promise<{ applied: number }>;
     }
 }

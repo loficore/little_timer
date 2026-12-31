@@ -22,7 +22,7 @@ import type {
   SchedulerPlacement,
   ScheduleApplyPlacement,
   TaskDTO,
-} from "../types/aigtd";
+} from "../types/tasks";
 
 export interface UseScheduler {
   /** 最近一次 preview 的计划。 */

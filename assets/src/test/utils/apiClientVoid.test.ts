@@ -37,8 +37,4 @@ describe("APIClient 204 No Content", () => {
   it("deleteSubtask 成功返回 204 时 resolve", async () => {
     await expect(client.deleteSubtask(7, 11, 2)).resolves.toBeUndefined();
   });
-
-  it("rejectDailySweep 成功返回 204 时 resolve", async () => {
-    await expect(client.rejectDailySweep({ change_id: "c1" })).resolves.toBeUndefined();
-  });
 });

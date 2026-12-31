@@ -3,7 +3,6 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/preact";
 import { SettingsPage } from "../Settings";
 
 vi.mock("../utils/apiClientSingleton", () => ({
-  supportsDailySweep: false,
   getAPIClient: vi.fn(() => ({
     getSettings: vi.fn().mockResolvedValue({
       basic: {
@@ -144,21 +143,10 @@ describe("SettingsPage", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("tab-basic")).toBeTruthy();
-      expect(screen.getByTestId("tab-llm")).toBeTruthy();
       expect(screen.getByTestId("tab-backup")).toBeTruthy();
     });
     expect(screen.queryByTestId("tab-countdown")).toBeNull();
     expect(screen.queryByTestId("tab-stopwatch")).toBeNull();
-  });
-
-  it("supportsDailySweep 为 false 时隐藏每日梳理标签页", async () => {
-    render(<SettingsPage />);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("tab-basic")).toBeTruthy();
-    });
-    expect(screen.queryByTestId("tab-daily-sweep")).toBeNull();
-    expect(screen.queryByText("dailySweep.settings.title")).toBeNull();
   });
 
   it("点击返回按钮应该调用 onBackClick", async () => {

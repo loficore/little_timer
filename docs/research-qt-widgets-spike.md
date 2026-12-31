@@ -235,7 +235,7 @@ Android 侧的限制：
 - **这个 APK 已在一台真机上跑通**（Huawei P10 / Android 8.0，见 §5.5）：能启动、能交互（点击后 LCD 00:00→00:02）、内存数字见 §5.5。但**只有一台设备、一个系统版本、一个最小窗口形态**，不能外推到低端机或完整 UI。
 - 已知风险点：Go 的 `c-shared` 在 Android 上是 dlopen 进 Qt 进程里跑（MIQT 官方 Android 流程也是这么做的）；若启动失败，先看 `adb logcat | grep -E "miqt_stub|Qt|AndroidRuntime"`。
 - 即便真机数字拿到，这个 APK 也只是**最小窗口基线**（LCD + 按钮 + 3 行标签），不是完整 Little Timer UI。
-- Android 上 Qt Widgets 的合规成本（LGPLv3 动态链接、源码要约、可替换库）与桌面端一致，但**Qt for Android 的官方支持是商业/按需付费选项**，选型时要把这一项算进成本（见 issue #83）。
+- Android 上 Qt 的合规义务与桌面端一致（LGPLv3 动态链接 + 源码要约 + 可替换库）。**Qt for Android 本身就是 LGPLv3 开源版本**（Qt Wiki: "Qt for Android uses the LGPL version of Qt"，动态链接是推荐做法），不需要商业授权；之前稿子里「Qt for Android 官方支持要商业授权」的说法不准确，已更正。
 
 ## 6. Qt VRT CI 方案
 

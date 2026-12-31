@@ -26,6 +26,9 @@ args=(
   -e GOTOOLCHAIN=local
 )
 
+if [[ -n "${CONTAINER_NAME:-}" ]]; then
+  args+=(--name "$CONTAINER_NAME")
+fi
 if [[ -n "${QT_QPA_PLATFORM:-}" ]]; then
   args+=(-e "QT_QPA_PLATFORM=$QT_QPA_PLATFORM")
 fi

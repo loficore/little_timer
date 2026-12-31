@@ -1,0 +1,16 @@
+FROM docker.m.daocloud.io/library/debian:bookworm-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      gcc libc6-dev pkg-config ca-certificates \
+      libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+      libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev \
+      libwayland-dev libgl1-mesa-dri libegl-mesa0 \
+      fontconfig fonts-dejavu-core \
+      xvfb xauth \
+ && rm -rf /var/lib/apt/lists/*
+
+# Gio's X11 backend also needs x11-xcb (Xlib-xcb.h + libX11-xcb).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libx11-xcb-dev \
+ && rm -rf /var/lib/apt/lists/*

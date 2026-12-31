@@ -12,7 +12,7 @@ import { KeystoreUnlockModal } from "./components/settings/KeystoreUnlockModal";
 import { getFrontendLogLevel, isPerfDebugEnabled, isWebViewRuntime, logError, logLifecycle, logPerf } from "./utils/logger";
 import { useAppSettings, logWallpaperDebug } from "./hooks/useAppSettings";
 import { useCredentialStatus } from "./hooks/useCredentialStatus";
-import { resolveWallpaperUrl, WALLPAPER_FALLBACK_GRADIENT } from "./utils/constants";
+import { resolveWallpaperUrl } from "./utils/constants";
 import { t } from "./utils/i18n";
 import { capabilities, type PlatformCapabilities } from "./utils/platformApi";
 import { TimerIconComponent, HabitsIconComponent, ChartIcon, SettingsIcon, CalendarIcon, CheckIconComponent } from "./utils/icons";
@@ -114,6 +114,7 @@ export const App = () => {
     const html = document.documentElement;
 
     if (!wp) {
+      html.classList.remove("has-wallpaper");
       html.style.background = "";
       html.style.backgroundColor = "";
       html.style.backgroundImage = "";
@@ -124,6 +125,7 @@ export const App = () => {
     }
 
     if (wp.startsWith("linear") || wp.startsWith("#")) {
+      html.classList.remove("has-wallpaper");
       html.style.backgroundImage = "";
       html.style.background = wp;
       try {
@@ -134,18 +136,15 @@ export const App = () => {
     }
 
     // 图片壁纸：直接设 background-image，不再用 new Image() 预探测一遍
-    // （那次探测会额外解码一份位图）。两层背景：图片在上、回退渐变在下 ——
-    // 图片 404 时由渐变层兜底（不会出现白屏/闪黑），background-color 再兜
-    // 一层底色。整页不滚动，attachment 用 scroll 即少一层合成。
+    // （那次探测会额外解码一份位图）。图片 404 时露出的底色由 CSS 类
+    // html.has-wallpaper 提供（background-color: var(--bg-primary)），
+    // 随主题即时变化，不会停在设置壁纸时的旧主题色。
+    // 整页不滚动，attachment 用 scroll 即少一层合成。
     const imgUrl = resolveWallpaperUrl(wp);
-    // 兜底底色取当前主题的 --bg-primary（浏览器里解析成具体色值）；解析不到
-    // 时退回 var() 引用，交给样式表兜。
-    const fallbackColor = getComputedStyle(html)
-      .getPropertyValue("--bg-primary")
-      .trim();
+    html.classList.add("has-wallpaper");
     html.style.background = "";
-    html.style.backgroundColor = fallbackColor || "var(--bg-primary)";
-    html.style.backgroundImage = `url(${imgUrl}), ${WALLPAPER_FALLBACK_GRADIENT}`;
+    html.style.backgroundColor = "";
+    html.style.backgroundImage = `url(${imgUrl})`;
     html.style.backgroundSize = "cover";
     html.style.backgroundPosition = "center";
     html.style.backgroundAttachment = "scroll";

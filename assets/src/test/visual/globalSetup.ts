@@ -15,7 +15,7 @@ async function setThemeSettings(): Promise<void> {
       language: "ZH",
       default_mode: "countdown",
       theme_mode: "light",
-      wallpaper: "paper-cream",
+      wallpaper: "",
     },
     clock_defaults: {
       countdown: { duration_seconds: 1500, loop: false },
@@ -220,7 +220,7 @@ export default async function globalSetup() {
   console.log("✅ Backend ready");
 
   await setThemeSettings();
-  console.log("✅ Test theme settings applied (light + paper-cream)");
+  console.log("✅ Test theme settings applied (light, no wallpaper)");
 
   await createTestHabitSet();
   console.log("✅ Test Habit Set created");

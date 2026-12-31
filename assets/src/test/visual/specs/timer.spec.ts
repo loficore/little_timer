@@ -1,5 +1,6 @@
 import { test, expect, Page } from "@playwright/test";
 import { TimerPage } from "../pages/TimerPage";
+import { getSettings, applySettings, applyTheme, waitForTheme } from "../helpers/settingsApi";
 
 const baseURL = "http://127.0.0.1:5173";
 
@@ -121,19 +122,24 @@ test.describe("TimerPage VRT 截图测试", () => {
     });
   });
 
-  test("主题切换后计时器外观（light 主题）", async ({ page }) => {
-    await page.evaluate(() => {
-      document.documentElement.classList.add("light-mode");
+  for (const theme of ["light", "dark"] as const) {
+    test(`主题切换后计时器外观（${theme} 主题）`, async ({ page }) => {
+      const baseline = await getSettings();
+      try {
+        await applyTheme(baseline, theme);
+        await page.reload();
+        await waitForTheme(page, theme);
+        await expect(page.locator(".my-clock-glass")).toBeVisible();
+        await page.waitForTimeout(500);
+        await expect(page).toHaveScreenshot(`timer-theme-${theme}.png`, {
+          maxDiffPixels: 100,
+          mask: unstableMasks(page),
+        });
+      } finally {
+        await applySettings(baseline).catch(() => {});
+      }
     });
-    await page.reload();
-    await page.waitForLoadState("networkidle");
-    await expect(page.locator(".my-clock-glass")).toBeVisible();
-    await page.waitForTimeout(500);
-    await expect(page).toHaveScreenshot("timer-theme-light.png", {
-      maxDiffPixels: 100,
-      mask: unstableMasks(page),
-    });
-  });
+  }
 
   test("倒计时和秒表模式切换视觉", async ({ page }) => {
     await page.reload();

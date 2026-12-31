@@ -356,10 +356,8 @@ describe("App", () => {
       expect(document.documentElement.style.backgroundPosition).toBe("center");
       // 整页不滚动，attachment 用 scroll（少一层合成）。
       expect(document.documentElement.style.backgroundAttachment).toBe("scroll");
-      // 兜底的底色：取当前主题的 --bg-primary。
-      expect(document.documentElement.style.backgroundColor).toBe(
-        FALLBACK_BG_RESOLVED
-      );
+      // 兜底底色走 CSS 类（html.has-wallpaper），切主题时即时跟随，不锁死旧主题色。
+      expect(document.documentElement.classList.contains("has-wallpaper")).toBe(true);
       // 不再有探测用的 Image 实例。
       expect(imageInstances.length).toBe(0);
     });
@@ -372,9 +370,7 @@ describe("App", () => {
           "local:broken.jpg"
         );
       });
-      expect(document.documentElement.style.backgroundColor).toBe(
-        FALLBACK_BG_RESOLVED
-      );
+      expect(document.documentElement.classList.contains("has-wallpaper")).toBe(true);
       expect(document.documentElement.style.backgroundAttachment).toBe("scroll");
       expect(imageInstances.length).toBe(0);
     });

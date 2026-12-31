@@ -62,7 +62,6 @@ vi.mock('../utils/icons', async () => {
     HabitsIconComponent: MockIcon,
     PhotoIconComponent: MockIcon,
     ForwardIconComponent: MockIcon,
-    CalendarIcon: MockIcon,
     ChevronLeftIconComponent: MockIcon,
     ChevronRightIconComponent: MockIcon,
     ResetIcon: MockIcon,

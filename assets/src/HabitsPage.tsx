@@ -20,13 +20,18 @@ interface HabitsPageProps {
  *
  * 早先的写法是 absolute inset-0 铺满卡片 —— 定位元素绘制在普通流内容之上，
  * 会把习惯名和「目标 xx」压在下面看不见；竖构图壁纸还会被裁成一条横带，
- * 跟整页背景糊在一起。现在只做缩略图：图完整可见，文字不再被遮挡。
+ * 跟整页背景糊在一起。现在只做缩略图：object-cover 裁成正方形，文字不再被遮挡。
  *
  * 加载失败时回退成同样大小的渐变方块（不是整卡铺满的暗色渐变）。
  * 渐变 / 纯色 / 空值不渲染缩略图 —— 那类壁纸由卡片的 getCardBackgroundStyle 处理。
  */
 const HabitThumbnail: FunctionalComponent<{ wp?: string }> = ({ wp }) => {
     const [failed, setFailed] = useState(false);
+    // 壁纸地址变了要清掉旧的失败态 —— 否则把坏 URL 改成好 URL 后，
+    // 同一个卡片实例（同 habit.id）会一直停在上一轮的渐变回退上。
+    useEffect(() => {
+        setFailed(false);
+    }, [wp]);
     if (!wp) return null;
     const isImage = wp.startsWith("http") || wp.startsWith(WALLPAPER_LOCAL_PREFIX);
     if (!isImage || !isAllowedWallpaperUrl(wp)) return null;
@@ -214,7 +219,7 @@ export const HabitsPage: FunctionalComponent<HabitsPageProps> = ({
                                                 <div
                                                     key={habit.id}
                                                     data-testid="habit-item"
-                                                    className="relative my-field-surface p-3 rounded-lg flex items-center justify-between cursor-pointer transition-colors overflow-hidden"
+                                                    className="my-field-surface p-3 rounded-lg flex items-center justify-between gap-3 cursor-pointer transition-colors overflow-hidden"
                                                     style={getCardBackgroundStyle(habit)}
                                                 >
                                                     <HabitThumbnail wp={habit.wallpaper} />

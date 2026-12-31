@@ -186,7 +186,64 @@ describe("HabitsPage", () => {
       expect(img!.className).toContain("object-cover");
       // 关键回归：不再是绝对定位铺满，因此不会压住习惯名
       expect(img!.className).not.toContain("absolute");
+      // 缩略图与文字（颜色圆点）之间要有间距，卡片容器用 gap-3
+      const card = img!.closest('[data-testid="habit-item"]');
+      expect(card).toBeTruthy();
+      expect(card!.className).toContain("gap-3");
     });
+  });
+
+  it("壁纸 URL 变化后失败态重置，显示新缩略图", async () => {
+    const mockSets = [
+      { id: 1, name: "Morning", description: "", color: "#6366f1", wallpaper: "" },
+    ];
+    let wallpaper = "local:x.png";
+
+    const { getAPIClient } = await import("../utils/apiClientSingleton");
+    vi.mocked(getAPIClient).mockReturnValue({
+      getHabitSets: vi.fn().mockResolvedValue(mockSets),
+      getHabits: vi.fn().mockImplementation(() =>
+        Promise.resolve([
+          { id: 1, set_id: 1, name: "Exercise", goal_seconds: 1800, color: "#22c55e", wallpaper },
+        ])
+      ),
+      deleteHabitSet: vi.fn().mockResolvedValue({}),
+      deleteHabit: vi.fn().mockResolvedValue({}),
+    });
+
+    const { container } = render(<HabitsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Morning")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("Morning"));
+
+    const img = await waitFor(() => {
+      const el = container.querySelector('img[src="/api/wallpapers/x.png"]');
+      expect(el).toBeTruthy();
+      return el as HTMLImageElement;
+    });
+
+    fireEvent.error(img);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("habit-card-fallback")).toBeTruthy();
+    });
+
+    // 编辑壁纸后重新加载：同一张习惯卡（同 id）拿到新 URL，失败态必须重置
+    wallpaper = "local:y.png";
+    fireEvent.click(container.querySelector('[data-testid="create-habit"]') as HTMLElement);
+    await waitFor(() => {
+      expect(screen.getByTestId("habit-modal")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText("Success"));
+
+    await waitFor(() => {
+      const next = container.querySelector('img[src="/api/wallpapers/y.png"]');
+      expect(next).toBeTruthy();
+    });
+    expect(screen.queryByTestId("habit-card-fallback")).toBeNull();
   });
 
   it("壁纸是渐变时只渲染卡片背景，不渲染缩略图", async () => {

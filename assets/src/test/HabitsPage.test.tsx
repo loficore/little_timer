@@ -153,7 +153,7 @@ describe("HabitsPage", () => {
     expect(onStatsClick).toHaveBeenCalled();
   });
 
-  it("本地壁纸应该通过 <img> 渲染为 /api/wallpapers 路径", async () => {
+  it("本地壁纸渲染成 44px 圆角缩略图，而不是铺满卡片", async () => {
     const mockSets = [
       { id: 1, name: "Morning", description: "", color: "#6366f1", wallpaper: "" },
     ];
@@ -180,10 +180,56 @@ describe("HabitsPage", () => {
     await waitFor(() => {
       const img = container.querySelector('img[src="/api/wallpapers/x.png"]');
       expect(img).toBeTruthy();
+      expect(img!.className).toContain("w-11");
+      expect(img!.className).toContain("h-11");
+      expect(img!.className).toContain("rounded-lg");
+      expect(img!.className).toContain("object-cover");
+      // 关键回归：不再是绝对定位铺满，因此不会压住习惯名
+      expect(img!.className).not.toContain("absolute");
     });
   });
 
-  it("图片加载失败时应该显示回退渐变", async () => {
+  it("壁纸是渐变时只渲染卡片背景，不渲染缩略图", async () => {
+    const mockSets = [
+      { id: 1, name: "Morning", description: "", color: "#6366f1", wallpaper: "" },
+    ];
+    const mockHabits = [
+      {
+        id: 1,
+        set_id: 1,
+        name: "Exercise",
+        goal_seconds: 1800,
+        color: "#22c55e",
+        wallpaper: "linear-gradient(135deg,#111,#222)",
+      },
+    ];
+
+    const { getAPIClient } = await import("../utils/apiClientSingleton");
+    vi.mocked(getAPIClient).mockReturnValue({
+      getHabitSets: vi.fn().mockResolvedValue(mockSets),
+      getHabits: vi.fn().mockResolvedValue(mockHabits),
+      deleteHabitSet: vi.fn().mockResolvedValue({}),
+      deleteHabit: vi.fn().mockResolvedValue({}),
+    });
+
+    const { container } = render(<HabitsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Morning")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("Morning"));
+
+    await waitFor(() => {
+      const card = container.querySelector('[data-testid="habit-item"]');
+      expect(card).toBeTruthy();
+    });
+    // 渐变壁纸由卡片背景样式处理，不该出现任何图片元素
+    expect(container.querySelector('[data-testid="habit-thumb"]')).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("壁纸加载失败时回退成 44px 渐变方块，且 img 消失", async () => {
     const mockSets = [
       { id: 1, name: "Morning", description: "", color: "#6366f1", wallpaper: "" },
     ];
@@ -216,9 +262,86 @@ describe("HabitsPage", () => {
     fireEvent.error(img);
 
     await waitFor(() => {
-      expect(screen.getByTestId("habit-card-fallback")).toBeTruthy();
+      const fallback = screen.getByTestId("habit-card-fallback");
+      expect(fallback.className).toContain("w-11");
+      expect(fallback.className).toContain("h-11");
     });
     expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("白名单内的外部 URL 壁纸渲染成缩略图", async () => {
+    const mockSets = [
+      { id: 1, name: "Morning", description: "", color: "#6366f1", wallpaper: "" },
+    ];
+    const mockHabits = [
+      {
+        id: 1,
+        set_id: 1,
+        name: "Exercise",
+        goal_seconds: 1800,
+        color: "#22c55e",
+        wallpaper: "https://picsum.photos/200",
+      },
+    ];
+
+    const { getAPIClient } = await import("../utils/apiClientSingleton");
+    vi.mocked(getAPIClient).mockReturnValue({
+      getHabitSets: vi.fn().mockResolvedValue(mockSets),
+      getHabits: vi.fn().mockResolvedValue(mockHabits),
+      deleteHabitSet: vi.fn().mockResolvedValue({}),
+      deleteHabit: vi.fn().mockResolvedValue({}),
+    });
+
+    const { container } = render(<HabitsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Morning")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("Morning"));
+
+    await waitFor(() => {
+      const thumb = container.querySelector('[data-testid="habit-thumb"]');
+      expect(thumb).toBeTruthy();
+      expect(thumb!.getAttribute("src")).toBe("https://picsum.photos/200");
+    });
+  });
+
+  it("白名单外的外部 URL 壁纸不渲染缩略图", async () => {
+    const mockSets = [
+      { id: 1, name: "Morning", description: "", color: "#6366f1", wallpaper: "" },
+    ];
+    const mockHabits = [
+      {
+        id: 1,
+        set_id: 1,
+        name: "Exercise",
+        goal_seconds: 1800,
+        color: "#22c55e",
+        wallpaper: "https://evil.example.com/x.png",
+      },
+    ];
+
+    const { getAPIClient } = await import("../utils/apiClientSingleton");
+    vi.mocked(getAPIClient).mockReturnValue({
+      getHabitSets: vi.fn().mockResolvedValue(mockSets),
+      getHabits: vi.fn().mockResolvedValue(mockHabits),
+      deleteHabitSet: vi.fn().mockResolvedValue({}),
+      deleteHabit: vi.fn().mockResolvedValue({}),
+    });
+
+    const { container } = render(<HabitsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Morning")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("Morning"));
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="habit-item"]')).toBeTruthy();
+    });
+    expect(container.querySelector('[data-testid="habit-thumb"]')).toBeNull();
   });
 
   it("点击导航到设置页面", async () => {

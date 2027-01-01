@@ -12,6 +12,7 @@ import (
 
 	"little-timer/internal/domain"
 	"little-timer/internal/http/app"
+	"little-timer/internal/storage"
 	"little-timer/internal/timer"
 )
 
@@ -29,11 +30,28 @@ func appFromCtx(c *gin.Context) *app.App {
 
 // buildStateResponse 以 map 形式返回状态 JSON 对象，使字段顺序
 // 在各 Go 版本间保持稳定（Gin 的 JSON 编码器会对键排序）。
-func buildStateResponse(state *domain.ClockState, modeKey string, timezone int8, habitID *int64) gin.H {
+//
+// sess 是活动 timer_session 行（nil = 无活动会话）。配置类水合字段以行
+// 里的值为准 —— Operations.Start 只把用户选的时长/循环写进 DB 行，从不
+// 更新内存时钟的 DurationMs，所以内存时钟里永远是设置默认值。
+func buildStateResponse(state *domain.ClockState, sess *storage.TimerSessionRow, modeKey string, timezone int8, habitID *int64) gin.H {
+	mode := modeKey
+	workDuration := state.GetWorkDurationSeconds()
+	restDuration := state.GetRestDurationSeconds()
+	loopCount := state.GetLoopCount()
+	if sess != nil {
+		if sess.Mode != "" {
+			mode = sess.Mode
+		}
+		workDuration = sess.WorkDuration
+		restDuration = sess.RestDuration
+		loopCount = int(sess.LoopCount)
+	}
+
 	out := gin.H{
 		"time":           state.GetTimeInfo(),
 		"elapsed":        state.GetElapsedSeconds(),
-		"mode":           modeKey,
+		"mode":           mode,
 		"is_running":     !state.IsPaused(),
 		"is_finished":    state.IsFinished(),
 		"in_rest":        state.InRest(),
@@ -44,15 +62,28 @@ func buildStateResponse(state *domain.ClockState, modeKey string, timezone int8,
 		// 窗口重建后的水合字段：前端据此还原显示状态，不依赖本地计数重放。
 		"is_paused":     state.IsPaused(),
 		"started":       state.HasStarted(),
-		"work_duration": state.GetWorkDurationSeconds(),
-		"rest_duration": state.GetRestDurationSeconds(),
-		"loop_count":    state.GetLoopCount(),
-		"remaining":     state.GetRemainingSeconds(),
+		"work_duration": workDuration,
+		"rest_duration": restDuration,
+		"loop_count":    loopCount,
 	}
 	if habitID != nil {
 		out["habit_id"] = *habitID
 	}
 	return out
+}
+
+// activeSession 读取活动 timer_session（is_finished = 0）。
+// 无活动会话、查询失败或 SQLite 未接线时返回 nil —— 调用方回退到内存
+// 时钟的配置，不新增错误响应。
+func activeSession(a *app.App) *storage.TimerSessionRow {
+	if a == nil || a.SQLite == nil {
+		return nil
+	}
+	row, err := a.SQLite.Timers().GetActiveTimerSession()
+	if err != nil {
+		return nil
+	}
+	return &row
 }
 
 func modeKey(m domain.ModeEnum) string {
@@ -73,7 +104,8 @@ func TimerState(c *gin.Context) {
 	habitID := a.CurrentHabitID
 	a.RUnlock()
 
-	c.JSON(http.StatusOK, buildStateResponse(state, modeKey(state.GetMode()), tz, habitID))
+	sess := activeSession(a)
+	c.JSON(http.StatusOK, buildStateResponse(state, sess, modeKey(state.GetMode()), tz, habitID))
 }
 
 // GET /api/timer/progress

@@ -37,7 +37,8 @@ func Events(c *gin.Context) {
 	habitID := a.CurrentHabitID
 	a.RUnlock()
 	state := a.Clock.Update()
-	writeSSE(c.Writer, "state_changed", buildStateResponse(state, modeKey(state.GetMode()), a.Settings.Config().Basic.Timezone, habitID))
+	sess := activeSession(a)
+	writeSSE(c.Writer, "state_changed", buildStateResponse(state, sess, modeKey(state.GetMode()), a.Settings.Config().Basic.Timezone, habitID))
 	flusher.Flush()
 
 	const (
@@ -67,7 +68,8 @@ func Events(c *gin.Context) {
 			habitID := a.CurrentHabitID
 			a.RUnlock()
 			state := a.Clock.Update()
-			writeSSE(c.Writer, "tick", buildStateResponse(state, modeKey(state.GetMode()), a.Settings.Config().Basic.Timezone, habitID))
+			sess := activeSession(a)
+			writeSSE(c.Writer, "tick", buildStateResponse(state, sess, modeKey(state.GetMode()), a.Settings.Config().Basic.Timezone, habitID))
 			if time.Since(lastHeartbeat) >= heartbeat {
 				lastHeartbeat = time.Now()
 				_, _ = fmt.Fprint(c.Writer, ": heartbeat\n\n")

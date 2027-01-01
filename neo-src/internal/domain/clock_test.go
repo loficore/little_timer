@@ -684,6 +684,73 @@ func TestElapsedFrozenAfterFinish(t *testing.T) {
 	})
 }
 
+// TestRemainingClampedAfterFirstRound 保证循环倒计时走过一轮后
+// GetRemainingSeconds 夹到 0 而不是负数（elapsed 是墙钟口径，只对第一轮准）。
+func TestRemainingClampedAfterFirstRound(t *testing.T) {
+	m := NewClockManager(cfgCountdownLoop(10, 0, 0)) // 无限循环、无休息
+	defer m.Deinit()
+	m.HandleEvent(UserStartTimerEvent{})
+
+	// 走完第一轮：Tick 重置 RemainingMs 并进入下一轮。
+	m.HandleEvent(TickEvent{DeltaMs: 10_000})
+	// 把启动墙钟回溯 20 秒：模拟「已用时间超过一轮」。
+	m.state.Countdown.StartTimeMs = NowMs() - 20_000
+
+	if r := m.Update().GetRemainingSeconds(); r != 0 {
+		t.Fatalf("remaining after first round = %d, want 0 (never negative)", r)
+	}
+}
+
+// TestElapsedFrozenAfterNaturalFinish 保证 Tick 自然结束（倒计时走完 /
+// 正计时到 MaxMs）同样冻结 elapsed，与 UserFinishTimerEvent 路径一致。
+func TestElapsedFrozenAfterNaturalFinish(t *testing.T) {
+	t.Run("countdown", func(t *testing.T) {
+		m := NewClockManager(cfgCountdownOnly(10))
+		defer m.Deinit()
+		m.HandleEvent(UserStartTimerEvent{})
+		m.state.Countdown.StartTimeMs = NowMs() - 5_000 // 已运行约 5 秒
+
+		m.HandleEvent(TickEvent{DeltaMs: 10_000}) // 倒计时自然走完
+		if !m.Update().IsFinished() {
+			t.Fatal("countdown should be finished after tick")
+		}
+
+		before := m.Update().GetElapsedSeconds()
+		if before < 4 || before > 6 {
+			t.Fatalf("elapsed after natural finish = %d, want frozen near 5", before)
+		}
+		// 结束后墙钟继续走（把启动时刻再往前拨 10 秒）：elapsed 必须不变。
+		m.state.Countdown.StartTimeMs -= 10_000
+		if after := m.Update().GetElapsedSeconds(); after != before {
+			t.Fatalf("elapsed grew after natural finish: before=%d after=%d", before, after)
+		}
+		if r := m.Update().GetRemainingSeconds(); r != 0 {
+			t.Fatalf("remaining after natural finish = %d, want 0", r)
+		}
+	})
+
+	t.Run("stopwatch", func(t *testing.T) {
+		m := NewClockManager(cfgStopwatch(10))
+		defer m.Deinit()
+		m.HandleEvent(UserStartTimerEvent{})
+		m.state.Stopwatch.StartTimeMs = NowMs() - 3_000 // 已运行约 3 秒
+
+		m.HandleEvent(TickEvent{DeltaMs: 10_000}) // 到达 MaxMs 自然结束
+		if !m.Update().IsFinished() {
+			t.Fatal("stopwatch should be finished after reaching max")
+		}
+
+		before := m.Update().GetElapsedSeconds()
+		if before < 2 || before > 4 {
+			t.Fatalf("elapsed after natural finish = %d, want frozen near 3", before)
+		}
+		m.state.Stopwatch.StartTimeMs -= 10_000
+		if after := m.Update().GetElapsedSeconds(); after != before {
+			t.Fatalf("elapsed grew after natural finish: before=%d after=%d", before, after)
+		}
+	})
+}
+
 // TestUpdate_ReturnsSnapshotNotInternalState 保证 Update() 交给调用方的是
 // 一份快照，而不是内部状态本身 —— 否则 HTTP 层与计时 goroutine 会并发
 // 读写同一份 ClockState（数据竞态）。

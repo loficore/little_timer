@@ -2,10 +2,8 @@
 
 package tray
 
-import "errors"
-
-// newTray：Windows 托盘后端尚未落地，先用明确的错误让调用方走「无托盘照常
-// 常驻」的降级路径。
+// newTray 在 Windows 上走 Shell_NotifyIcon（message-only 窗口 + 专用消息循环
+// 线程）；失败时返回 error，调用方记日志后继续运行。
 func newTray() (Tray, error) {
-	return nil, errors.New("tray: Windows tray backend unavailable")
+	return newWin32Tray()
 }

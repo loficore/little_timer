@@ -12,3 +12,7 @@ import "fmt"
 func run() error {
 	return fmt.Errorf("webview support not compiled in — rebuild with `-tags webview` (gtk+-3.0 + webkit2gtk-4.0) or `-tags \"webview,webkit41\"` (gtk+-3.0 + webkit2gtk-4.1)")
 }
+
+func runURL(url string) error {
+	return fmt.Errorf("webview support not compiled in — rebuild with `-tags webview` (gtk+-3.0 + webkit2gtk-4.0) or `-tags \"webview,webkit41\"` (gtk+-3.0 + webkit2gtk-4.1)")
+}

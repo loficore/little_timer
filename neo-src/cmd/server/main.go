@@ -57,11 +57,17 @@ import (
 const shutdownTimeout = 5 * time.Second
 
 func main() {
-	root := cli.NewRootCmd(runServer)
+	root := cli.NewRootCmd(cli.Hooks{Serve: runServer, UI: runUI})
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+// runUI 是 `ui` 子命令的回调：打开窗口并阻塞在主 goroutine 上，
+// 直到窗口关闭或被信号终止。窗口进程不做任何 HTTP/SQLite 工作。
+func runUI(url string) error {
+	return webview.RunURL(url)
 }
 
 // runServer 是交给 CLI 的 serve 回调。它组装 App 束、启动 HTTP 服务器、

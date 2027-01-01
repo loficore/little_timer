@@ -45,6 +45,15 @@ type ServeOptions struct {
 // 记录 options 的桩。
 type ServeFunc func(*ServeOptions) error
 
+// UIFunc 是 ui 子命令的回调：打开一个指向给定 URL 的窗口并阻塞到窗口关闭。
+type UIFunc func(url string) error
+
+// Hooks 是 CLI 回调集合；nil 的字段对应的子命令返回「未接线」错误。
+type Hooks struct {
+	Serve ServeFunc
+	UI    UIFunc
+}
+
 // DefaultPort 是默认的 HTTP 监听端口。
 const DefaultPort = 8080
 
@@ -81,8 +90,9 @@ func defaultHTTPOnly() bool {
 
 // NewRootCmd 构建完整命令树，并把 serve flags 注册为根命令的
 // PersistentFlags。用户调用 serve 时（显式子命令或隐式根 RunE）都会执行
-// `serveFn`。只关心解析的测试可传 nil。
-func NewRootCmd(serveFn ServeFunc) *cobra.Command {
+// `h.Serve`。只关心解析的测试可传零值 Hooks{}。
+func NewRootCmd(h Hooks) *cobra.Command {
+	serveFn := h.Serve
 	opts := &ServeOptions{
 		HTTPOnly:   defaultHTTPOnly(),
 		Host:       DefaultHost,
@@ -118,6 +128,7 @@ func NewRootCmd(serveFn ServeFunc) *cobra.Command {
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newBackupCmd())
 	root.AddCommand(newMCPCmd(mcp.RunStdioProxy))
+	root.AddCommand(newUICmd(h.UI))
 
 	return root
 }
@@ -199,6 +210,29 @@ func newServeCmd(opts *ServeOptions, fn ServeFunc) *cobra.Command {
 		},
 	}
 
+	return cmd
+}
+
+// ui —— 窗口进程子命令：打开指向 --url 的 webview 窗口并阻塞到关闭。
+//
+// 由核心进程以子进程方式拉起；窗口一关进程退出，渲染进程随之释放。
+
+func newUICmd(fn UIFunc) *cobra.Command {
+	var url string
+	cmd := &cobra.Command{
+		Use:   "ui",
+		Short: "Open the Little Timer window (webview) and block until it closes",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if url == "" {
+				return fmt.Errorf("ui: --url is required")
+			}
+			if fn == nil {
+				return fmt.Errorf("ui: webview support not compiled in — rebuild with `-tags webview`")
+			}
+			return fn(url)
+		},
+	}
+	cmd.Flags().StringVar(&url, "url", "", "URL to open in the window")
 	return cmd
 }
 

@@ -25,10 +25,10 @@ func TestDefaultsLinux(t *testing.T) {
 // 覆盖 root.RunE → invokeServe → 回调 这条路径。
 func TestRunServeCallbackReceivesOptions(t *testing.T) {
 	var got *ServeOptions
-	root := NewRootCmd(func(opts *ServeOptions) error {
+	root := NewRootCmd(Hooks{Serve: func(opts *ServeOptions) error {
 		got = opts
 		return nil
-	})
+	}})
 
 	root.SetArgs([]string{"--http-only=false", "--port", "9090", "--db-path", "/tmp/cli-test.db"})
 	root.SetOut(new(bytes.Buffer))
@@ -53,10 +53,10 @@ func TestRunServeCallbackReceivesOptions(t *testing.T) {
 // TestWebviewFlagResolves 确认 `--webview` 会把 HTTPOnly 置为 false。
 func TestWebviewFlagResolves(t *testing.T) {
 	var got *ServeOptions
-	root := NewRootCmd(func(opts *ServeOptions) error {
+	root := NewRootCmd(Hooks{Serve: func(opts *ServeOptions) error {
 		got = opts
 		return nil
-	})
+	}})
 
 	root.SetArgs([]string{"--webview"})
 	root.SetOut(new(bytes.Buffer))
@@ -75,7 +75,7 @@ func TestWebviewFlagResolves(t *testing.T) {
 // TestContradictoryFlagsErrors 确认 --http-only + --webview 会报错，
 // 而不是让“后写的 flag 生效”这种静默行为迷惑用户。
 func TestContradictoryFlagsErrors(t *testing.T) {
-	root := NewRootCmd(nil)
+	root := NewRootCmd(Hooks{})
 	root.SetArgs([]string{"--http-only", "--webview"})
 	root.SetOut(new(bytes.Buffer))
 	root.SetErr(new(bytes.Buffer))
@@ -89,10 +89,10 @@ func TestContradictoryFlagsErrors(t *testing.T) {
 // 同样带着正确 options 抵达回调（子命令路径）。
 func TestSubcommandServeWorks(t *testing.T) {
 	var got *ServeOptions
-	root := NewRootCmd(func(opts *ServeOptions) error {
+	root := NewRootCmd(Hooks{Serve: func(opts *ServeOptions) error {
 		got = opts
 		return nil
-	})
+	}})
 
 	root.SetArgs([]string{"serve", "--http-only", "--port", "7777"})
 	root.SetOut(new(bytes.Buffer))
@@ -111,10 +111,10 @@ func TestSubcommandServeWorks(t *testing.T) {
 // TestServeFlags_Keystore 确认 --keystore / --key-file 原样解析进 ServeOptions。
 func TestServeFlags_Keystore(t *testing.T) {
 	var got *ServeOptions
-	root := NewRootCmd(func(opts *ServeOptions) error {
+	root := NewRootCmd(Hooks{Serve: func(opts *ServeOptions) error {
 		got = opts
 		return nil
-	})
+	}})
 
 	root.SetArgs([]string{"--keystore", "file", "--key-file", "/tmp/k"})
 	root.SetOut(new(bytes.Buffer))
@@ -137,10 +137,10 @@ func TestServeFlags_Keystore(t *testing.T) {
 // KeyFile 为空（由 server 侧推导与 DB 同目录的默认路径）。
 func TestServeFlags_KeystoreDefaults(t *testing.T) {
 	var got *ServeOptions
-	root := NewRootCmd(func(opts *ServeOptions) error {
+	root := NewRootCmd(Hooks{Serve: func(opts *ServeOptions) error {
 		got = opts
 		return nil
-	})
+	}})
 
 	root.SetArgs([]string{"--http-only"})
 	root.SetOut(new(bytes.Buffer))
@@ -165,10 +165,10 @@ func TestServeFlags_KeystoreDefaults(t *testing.T) {
 // 所以默认值必须是 127.0.0.1。
 func TestServeFlags_Host(t *testing.T) {
 	newRoot := func(got **ServeOptions) *cobra.Command {
-		return NewRootCmd(func(opts *ServeOptions) error {
+		return NewRootCmd(Hooks{Serve: func(opts *ServeOptions) error {
 			*got = opts
 			return nil
-		})
+		}})
 	}
 
 	// 默认值：只绑回环。
@@ -211,10 +211,10 @@ func TestServeFlags_Host(t *testing.T) {
 // （能抓住误覆盖 root.RunE 的情况）。
 func TestVersionSubcommandJustPrints(t *testing.T) {
 	var called bool
-	root := NewRootCmd(func(opts *ServeOptions) error {
+	root := NewRootCmd(Hooks{Serve: func(opts *ServeOptions) error {
 		called = true
 		return nil
-	})
+	}})
 
 	root.SetArgs([]string{"version"})
 	root.SetOut(new(bytes.Buffer))
@@ -224,5 +224,38 @@ func TestVersionSubcommandJustPrints(t *testing.T) {
 	}
 	if called {
 		t.Error("serve callback was invoked from `version` subcommand")
+	}
+}
+
+// TestUISubcommandCallsUIFuncWithURL 确认 `ui --url <URL>` 把 URL
+// 原样交给 Hooks.UI 回调（窗口二进制靠它打开指向核心服务的页面）。
+func TestUISubcommandCallsUIFuncWithURL(t *testing.T) {
+	var got string
+	root := NewRootCmd(Hooks{UI: func(url string) error { got = url; return nil }})
+	root.SetArgs([]string{"ui", "--url", "http://127.0.0.1:8080/?runtime=webview"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if got != "http://127.0.0.1:8080/?runtime=webview" {
+		t.Fatalf("url = %q", got)
+	}
+}
+
+// TestUISubcommandRequiresURL 确认缺 --url 时报错，而不是打开空白窗口。
+func TestUISubcommandRequiresURL(t *testing.T) {
+	root := NewRootCmd(Hooks{UI: func(url string) error { return nil }})
+	root.SetArgs([]string{"ui"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("want error when --url missing")
+	}
+}
+
+// TestUISubcommandNoHookErrors 确认未接线 UI 回调（如未带 webview tag 编译）
+// 时返回明确错误，而不是静默退出 0。
+func TestUISubcommandNoHookErrors(t *testing.T) {
+	root := NewRootCmd(Hooks{})
+	root.SetArgs([]string{"ui", "--url", "http://127.0.0.1:8080/"})
+	if err := root.Execute(); err == nil {
+		t.Fatal("want error when UI hook is nil")
 	}
 }

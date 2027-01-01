@@ -159,7 +159,7 @@ func TestMCPCmdCanceledExitsCleanly(t *testing.T) {
 
 // TestRootHasMCPSubcommand 确认 NewRootCmd 挂载了 mcp 子命令及其 flags。
 func TestRootHasMCPSubcommand(t *testing.T) {
-	root := NewRootCmd(nil)
+	root := NewRootCmd(Hooks{})
 	cmd, _, err := root.Find([]string{"mcp"})
 	if err != nil {
 		t.Fatalf("Find(mcp): %v", err)

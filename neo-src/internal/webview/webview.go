@@ -53,6 +53,10 @@ const (
 //   - "missing GTK/webkit" —— 加了 tag 但系统缺少 CGO 依赖
 func Run() error { return run() }
 
+// RunURL 打开一个 webview 窗口导航到 url，阻塞直到用户关闭窗口或收到
+// SIGINT/SIGTERM。窗口关闭即返回 nil —— 窗口进程随后退出，渲染进程随之释放。
+func RunURL(url string) error { return runURL(url) }
+
 // CheckLinuxDeps 是 Linux 上的尽力而为的预检查。非 Linux 平台返回
 // (true, "")。我们不在启动时调用 pkg-config（webview.New() 的运行时
 // 错误对常见场景已经足够）；但独立的 `little-timer doctor` 风格

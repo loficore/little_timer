@@ -29,19 +29,24 @@ import (
 	"little-timer/internal/cli"
 	"little-timer/internal/desktop"
 	"little-timer/internal/instance"
+	"little-timer/internal/tray"
 )
 
 // fakeWindow 是可注入的 windowManager 假件，语义与 desktop.Supervisor 一致：
 //   - Start 拉起「窗口」，State 变 StateWindow；
+//   - Activate 没有窗口时返回 desktop.ErrNoWindow（与 Supervisor 一致）；
+//   - CloseWindow 发关窗请求（假件只记计数，窗口退出由测试用 exit 模拟）；
 //   - Wait 阻塞到当前窗口退出；没有窗口时立即返回上次退出码；
 //   - exit 模拟窗口进程退出（不通知核心做任何额外动作）。
 type fakeWindow struct {
-	mu     sync.Mutex
-	starts int
-	stops  int
-	url    string
-	cur    chan int
-	last   int
+	mu        sync.Mutex
+	starts    int
+	stops     int
+	activates int
+	closes    int
+	url       string
+	cur       chan int
+	last      int
 }
 
 var _ windowManager = (*fakeWindow)(nil)
@@ -61,6 +66,26 @@ func (f *fakeWindow) Stop() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stops++
+	return nil
+}
+
+func (f *fakeWindow) Activate() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cur == nil {
+		return desktop.ErrNoWindow
+	}
+	f.activates++
+	return nil
+}
+
+func (f *fakeWindow) CloseWindow() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cur == nil {
+		return nil // 与 Supervisor 一致：没有窗口时幂等 nil
+	}
+	f.closes++
 	return nil
 }
 
@@ -100,6 +125,77 @@ func (f *fakeWindow) startCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.starts
+}
+
+func (f *fakeWindow) activateCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.activates
+}
+
+func (f *fakeWindow) closeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closes
+}
+
+// fakeTray 是可注入的 tray.Tray 假件：记录菜单项、激活回调与 Close 次数。
+type fakeTray struct {
+	mu         sync.Mutex
+	items      []tray.Item
+	activate   func()
+	closeCalls int
+}
+
+var _ tray.Tray = (*fakeTray)(nil)
+
+func (f *fakeTray) SetItems(items []tray.Item) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := make([]tray.Item, len(items))
+	copy(cp, items)
+	f.items = cp
+}
+
+func (f *fakeTray) OnActivate(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.activate = fn
+}
+
+func (f *fakeTray) Close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closeCalls++
+}
+
+func (f *fakeTray) snapshot() []tray.Item {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := make([]tray.Item, len(f.items))
+	copy(cp, f.items)
+	return cp
+}
+
+func (f *fakeTray) item(label string) (tray.Item, bool) {
+	for _, it := range f.snapshot() {
+		if it.Label == label {
+			return it, true
+		}
+	}
+	return tray.Item{}, false
+}
+
+func (f *fakeTray) activateFunc() func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.activate
+}
+
+func (f *fakeTray) closeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closeCalls
 }
 
 // testServeOptions 在独立临时目录里组装一份可启动的 ServeOptions：
@@ -370,6 +466,7 @@ func TestWindowExitDoesNotStopCore(t *testing.T) {
 		fake.url = url
 		return fake, nil
 	}
+	d.newTray = func() (tray.Tray, error) { return &fakeTray{}, nil }
 
 	rs := startTestServer(t, opts, d, func(info instance.Info) bool {
 		return info.Token != ""
@@ -436,6 +533,263 @@ func TestInstanceFileRemovedOnShutdown(t *testing.T) {
 	}
 	if _, err := instance.Read(path); !errors.Is(err, instance.ErrNotFound) {
 		t.Fatalf("instance file should be removed on shutdown, Read err = %v", err)
+	}
+}
+
+// TestTrayItems —— trayItems 纯逻辑：三项文案/顺序、勾选态随窗口状态变化、
+// 每项 Action 调对应回调。
+func TestTrayItems(t *testing.T) {
+	var opened, lightweight, quit int
+	open := func() { opened++ }
+	lw := func() { lightweight++ }
+	q := func() { quit++ }
+
+	running := trayItems(true, open, lw, q)
+	if len(running) != 3 {
+		t.Fatalf("window running: items = %d, want 3", len(running))
+	}
+	wantLabels := []string{"打开界面", "进入轻量模式", "退出"}
+	for i, want := range wantLabels {
+		if running[i].Label != want {
+			t.Errorf("item %d label = %q, want %q", i, running[i].Label, want)
+		}
+		if running[i].Action == nil {
+			t.Errorf("item %d (%s) Action is nil", i, running[i].Label)
+		}
+	}
+	if running[1].Checked {
+		t.Error("window running: 进入轻量模式 Checked = true, want false")
+	}
+	if running[0].Checked || running[2].Checked {
+		t.Error("window running: 打开界面/退出 不应带勾选态")
+	}
+
+	idle := trayItems(false, open, lw, q)
+	if len(idle) != 3 {
+		t.Fatalf("window idle: items = %d, want 3", len(idle))
+	}
+	if !idle[1].Checked {
+		t.Error("window idle: 进入轻量模式 Checked = false, want true (轻量模式生效)")
+	}
+	if idle[0].Checked || idle[2].Checked {
+		t.Error("window idle: 打开界面/退出 不应带勾选态")
+	}
+
+	for _, it := range running {
+		it.Action()
+	}
+	if opened != 1 || lightweight != 1 || quit != 1 {
+		t.Errorf("actions invoked: open=%d lightweight=%d quit=%d, want 1/1/1", opened, lightweight, quit)
+	}
+}
+
+// TestShowWindowActivatesRunningWindow —— Review Focus #3：窗口已在时
+// ShowWindow 只激活（Activate），不拉起第二个窗口进程；窗口退出后才 Start。
+func TestShowWindowActivatesRunningWindow(t *testing.T) {
+	fw := &fakeWindow{}
+	ctl := &desktopControl{mode: "webview", stopCh: make(chan struct{}, 1), wm: fw}
+
+	if err := ctl.ShowWindow(); err != nil {
+		t.Fatalf("first ShowWindow: %v", err)
+	}
+	if fw.startCount() != 1 {
+		t.Fatalf("starts after first ShowWindow = %d, want 1", fw.startCount())
+	}
+
+	if err := ctl.ShowWindow(); err != nil {
+		t.Fatalf("second ShowWindow: %v", err)
+	}
+	if fw.startCount() != 1 {
+		t.Errorf("starts after second ShowWindow = %d, want 1 (must activate, not spawn)", fw.startCount())
+	}
+	if fw.activateCount() != 1 {
+		t.Errorf("activate calls = %d, want 1", fw.activateCount())
+	}
+
+	// 窗口退出后再 ShowWindow → 重新拉起。
+	fw.exit(0)
+	if err := ctl.ShowWindow(); err != nil {
+		t.Fatalf("ShowWindow after exit: %v", err)
+	}
+	if fw.startCount() != 2 {
+		t.Errorf("starts after window exit = %d, want 2", fw.startCount())
+	}
+}
+
+// TestEnterLightweightClosesWindow —— EnterLightweight 关掉窗口（CloseWindow，
+// 不结束核心）；没有窗口时幂等不报错。
+func TestEnterLightweightClosesWindow(t *testing.T) {
+	fw := &fakeWindow{}
+	ctl := &desktopControl{mode: "webview", stopCh: make(chan struct{}, 1), wm: fw}
+
+	// 没有窗口：幂等 nil。
+	if err := ctl.EnterLightweight(); err != nil {
+		t.Fatalf("EnterLightweight with no window: %v", err)
+	}
+	if err := ctl.ShowWindow(); err != nil {
+		t.Fatalf("ShowWindow: %v", err)
+	}
+	if err := ctl.EnterLightweight(); err != nil {
+		t.Fatalf("EnterLightweight with window: %v", err)
+	}
+	if fw.closeCount() != 1 {
+		t.Errorf("CloseWindow calls = %d, want 1", fw.closeCount())
+	}
+	// 窗口退出后仍不报错。
+	fw.exit(0)
+	if err := ctl.EnterLightweight(); err != nil {
+		t.Errorf("EnterLightweight after window exit: %v", err)
+	}
+	if fw.State() != desktop.StateIdle {
+		t.Errorf("state = %v, want idle", fw.State())
+	}
+}
+
+// TestNoTrayFlagSkipsTrayCreation —— --no-tray：webview 形态也不建托盘。
+func TestNoTrayFlagSkipsTrayCreation(t *testing.T) {
+	opts := testServeOptions(t, false)
+	opts.NoTray = true
+	fake := &fakeWindow{}
+	d := defaultServerDeps()
+	d.newWindow = func(url string) (windowManager, error) { fake.url = url; return fake, nil }
+	d.newTray = func() (tray.Tray, error) {
+		t.Error("--no-tray must not create a tray")
+		return &fakeTray{}, nil
+	}
+
+	rs := startTestServer(t, opts, d, func(info instance.Info) bool { return info.Token != "" })
+	waitFor(t, "window start", 2*time.Second, func() bool { return fake.State() == desktop.StateWindow })
+	rs.stop(t)
+}
+
+// TestHTTPOnlyNeverCreatesTray —— http-only 形态不建托盘。
+func TestHTTPOnlyNeverCreatesTray(t *testing.T) {
+	opts := testServeOptions(t, true)
+	d := defaultServerDeps()
+	d.newTray = func() (tray.Tray, error) {
+		t.Error("http-only mode must not create a tray")
+		return &fakeTray{}, nil
+	}
+
+	rs := startTestServer(t, opts, d, func(info instance.Info) bool { return info.Token != "" })
+	rs.stop(t)
+}
+
+// TestTrayUnavailableDoesNotBlockCore —— 托盘宿主不可用：核心照常启动、
+// 服务、能 stop，窗口照常拉起。
+func TestTrayUnavailableDoesNotBlockCore(t *testing.T) {
+	opts := testServeOptions(t, false)
+	fake := &fakeWindow{}
+	d := defaultServerDeps()
+	d.newWindow = func(url string) (windowManager, error) { fake.url = url; return fake, nil }
+	d.newTray = func() (tray.Tray, error) {
+		return nil, errors.New("tray: no org.kde.StatusNotifierWatcher on session bus")
+	}
+
+	rs := startTestServer(t, opts, d, func(info instance.Info) bool { return info.Token != "" })
+	waitFor(t, "window start", 2*time.Second, func() bool { return fake.State() == desktop.StateWindow })
+	if alive, err := instance.Probe(rs.info, 2*time.Second); err != nil || !alive {
+		t.Fatalf("core not serving with tray unavailable: alive=%v err=%v", alive, err)
+	}
+	rs.stop(t)
+}
+
+// TestTrayMenuActionsAndStateSync —— 托盘菜单三项动作与状态同步：
+//   - 窗口在跑时点「打开界面」只激活，不拉第二个窗口；
+//   - 「进入轻量模式」关窗口；窗口退出后菜单勾选态同步刷新；
+//   - 空闲时再点「进入轻量模式」幂等、不改状态；
+//   - 左键激活（OnActivate）空闲时拉起窗口，菜单同步回未勾选；
+//   - 「退出」走 /control/stop 同一路径，托盘被 Close、实例文件被删。
+func TestTrayMenuActionsAndStateSync(t *testing.T) {
+	opts := testServeOptions(t, false)
+	fw := &fakeWindow{}
+	ft := &fakeTray{}
+	d := defaultServerDeps()
+	d.newWindow = func(url string) (windowManager, error) { fw.url = url; return fw, nil }
+	d.newTray = func() (tray.Tray, error) { return ft, nil }
+
+	rs := startTestServer(t, opts, d, func(info instance.Info) bool { return info.Token != "" })
+
+	// 初始：窗口已拉起，菜单已同步（进入轻量模式未勾选）。
+	waitFor(t, "window running + tray synced", 3*time.Second, func() bool {
+		it, ok := ft.item(trayLabelLightweight)
+		return fw.State() == desktop.StateWindow && ok && !it.Checked
+	})
+	if items := ft.snapshot(); len(items) != 3 {
+		t.Fatalf("tray items = %d, want 3", len(items))
+	}
+
+	// 1. 窗口在跑时点「打开界面」→ 激活已有窗口，不拉第二个。
+	open, ok := ft.item(trayLabelOpen)
+	if !ok || open.Action == nil {
+		t.Fatal("tray 打开界面 item missing or has nil Action")
+	}
+	open.Action()
+	if fw.activateCount() != 1 {
+		t.Errorf("activate calls = %d, want 1", fw.activateCount())
+	}
+	if fw.startCount() != 1 {
+		t.Errorf("window starts = %d, want 1 (open must activate, not spawn)", fw.startCount())
+	}
+
+	// 2. 点「进入轻量模式」→ 关窗口请求。
+	lw, ok := ft.item(trayLabelLightweight)
+	if !ok || lw.Action == nil {
+		t.Fatal("tray 进入轻量模式 item missing or has nil Action")
+	}
+	lw.Action()
+	if fw.closeCount() != 1 {
+		t.Errorf("CloseWindow calls = %d, want 1", fw.closeCount())
+	}
+	// 窗口进程真的退出 → 菜单同步为勾选（轻量模式生效）。
+	fw.exit(0)
+	waitFor(t, "tray synced to lightweight (checked)", 2*time.Second, func() bool {
+		it, ok := ft.item(trayLabelLightweight)
+		return ok && it.Checked
+	})
+
+	// 3. 已经空闲时再点「进入轻量模式」→ 幂等，不改状态。
+	lw2, _ := ft.item(trayLabelLightweight)
+	lw2.Action()
+	if fw.State() != desktop.StateIdle {
+		t.Errorf("state after lightweight when idle = %v, want idle", fw.State())
+	}
+	if got := fw.closeCount(); got != 1 {
+		t.Errorf("CloseWindow calls with no window = %d, want 1 (idempotent nil)", got)
+	}
+	time.Sleep(100 * time.Millisecond) // 给可能错误的通知留时间
+	if it, _ := ft.item(trayLabelLightweight); !it.Checked {
+		t.Error("轻量模式 Checked 在空闲时被改回未勾选")
+	}
+
+	// 4. 左键激活（OnActivate）在空闲时拉起窗口，菜单同步回未勾选。
+	activate := ft.activateFunc()
+	if activate == nil {
+		t.Fatal("tray OnActivate was not registered")
+	}
+	activate()
+	waitFor(t, "window restarted from tray activate", 2*time.Second, func() bool {
+		return fw.State() == desktop.StateWindow && fw.startCount() == 2
+	})
+	waitFor(t, "tray synced back to window running", 2*time.Second, func() bool {
+		it, ok := ft.item(trayLabelLightweight)
+		return ok && !it.Checked
+	})
+
+	// 5. 「退出」→ 与 /control/stop 同一路径；托盘被 Close、实例文件被删。
+	quit, ok := ft.item(trayLabelQuit)
+	if !ok || quit.Action == nil {
+		t.Fatal("tray 退出 item missing or has nil Action")
+	}
+	quit.Action()
+	if err := rs.wait(t, 5*time.Second); err != nil {
+		t.Fatalf("runServer returned error after tray quit: %v", err)
+	}
+	if ft.closeCount() == 0 {
+		t.Error("tray.Close was not called on quit")
+	}
+	if _, err := instance.Read(instance.Path(opts.DBPath)); !errors.Is(err, instance.ErrNotFound) {
+		t.Errorf("instance file still present after tray quit: %v", err)
 	}
 }
 

@@ -33,6 +33,7 @@ import (
 // PersistentFlags 填充。
 type ServeOptions struct {
 	HTTPOnly   bool
+	NoTray     bool // 不创建托盘图标（webview 形态默认创建；http-only 本就不建）
 	Host       string
 	Port       int
 	DBPath     string
@@ -148,6 +149,8 @@ func addServeFlags(cmd *cobra.Command, opts *ServeOptions) {
 		"Run HTTP server only (skip webview window)")
 	cmd.PersistentFlags().Bool("webview", !opts.HTTPOnly,
 		"Run with webview window (opposite of --http-only; mutually exclusive with --http-only)")
+	cmd.PersistentFlags().BoolVar(&opts.NoTray, "no-tray", opts.NoTray,
+		"Do not create the tray icon in webview mode (webview builds a tray by default)")
 	cmd.PersistentFlags().StringVar(&opts.Host, "host", opts.Host,
 		"HTTP bind address (default 127.0.0.1; use 0.0.0.0 to listen on all interfaces)")
 	cmd.PersistentFlags().IntVar(&opts.Port, "port", opts.Port,
@@ -183,8 +186,8 @@ func resolveHTTPOnly(cmd *cobra.Command, opts *ServeOptions) error {
 // 然后交给调用方提供的回调。回调为 nil（测试模式）时只打印摘要并干净退出。
 func invokeServe(fn ServeFunc, cmd *cobra.Command, opts *ServeOptions) error {
 	fmt.Fprintf(cmd.OutOrStdout(),
-		"serve: http-only=%v host=%q port=%d db-path=%q cors-origin=%q keystore=%q key-file=%q\n",
-		opts.HTTPOnly, opts.Host, opts.Port, opts.DBPath, opts.CORSOrigin, opts.Keystore, opts.KeyFile,
+		"serve: http-only=%v no-tray=%v host=%q port=%d db-path=%q cors-origin=%q keystore=%q key-file=%q\n",
+		opts.HTTPOnly, opts.NoTray, opts.Host, opts.Port, opts.DBPath, opts.CORSOrigin, opts.Keystore, opts.KeyFile,
 	)
 	if fn == nil {
 		return nil

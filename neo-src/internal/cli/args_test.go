@@ -208,6 +208,39 @@ func TestServeFlags_Host(t *testing.T) {
 	}
 }
 
+// TestServeFlags_NoTray 确认 --no-tray 解析进 ServeOptions，且默认不传时为
+// false（webview 形态默认建托盘，用户显式 --no-tray 才跳过）。
+func TestServeFlags_NoTray(t *testing.T) {
+	var got *ServeOptions
+	run := func(args ...string) *ServeOptions {
+		got = nil
+		root := NewRootCmd(Hooks{Serve: func(opts *ServeOptions) error {
+			got = opts
+			return nil
+		}})
+		root.SetArgs(args)
+		root.SetOut(new(bytes.Buffer))
+		root.SetErr(new(bytes.Buffer))
+		if err := root.Execute(); err != nil {
+			t.Fatalf("Execute(%v): %v", args, err)
+		}
+		if got == nil {
+			t.Fatalf("Execute(%v): callback never invoked", args)
+		}
+		return got
+	}
+
+	if opts := run("--http-only"); opts.NoTray {
+		t.Errorf("NoTray = true without --no-tray, want false")
+	}
+	if opts := run("--webview", "--no-tray"); !opts.NoTray {
+		t.Errorf("NoTray = false with --no-tray, want true")
+	}
+	if opts := run("serve", "--no-tray"); !opts.NoTray {
+		t.Errorf("serve --no-tray: NoTray = false, want true")
+	}
+}
+
 // TestVersionSubcommandJustPrints 确认 `version` 不会调用 serve 回调
 // （能抓住误覆盖 root.RunE 的情况）。
 func TestVersionSubcommandJustPrints(t *testing.T) {

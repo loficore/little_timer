@@ -25,6 +25,8 @@
 //   - SIGINT / SIGTERM: 优雅关闭（HTTP 服务器有 5s 截止时间）
 //   - /control/stop（`little-timer stop`）: 同优雅关闭
 //   - 窗口进程退出: 核心**不**退出（回到无窗口的后台服务）
+//   - 托盘: webview 形态默认常驻（--no-tray 关闭）；托盘宿主不可用时只记
+//     日志，核心照常常驻、不阻塞启动
 package main
 
 import (
@@ -55,6 +57,7 @@ import (
 	"little-timer/internal/log"
 	"little-timer/internal/settings"
 	"little-timer/internal/storage"
+	"little-timer/internal/tray"
 	"little-timer/internal/webview"
 )
 
@@ -104,6 +107,8 @@ func runStop(instancePath string) error {
 type windowManager interface {
 	Start() error
 	Stop() error
+	Activate() error
+	CloseWindow() error
 	Wait() int
 	State() desktop.State
 }
@@ -118,6 +123,7 @@ type serverDeps struct {
 	removeInstance func(path string) error
 	listen         func(addr string) (net.Listener, error)
 	newWindow      func(url string) (windowManager, error)
+	newTray        func() (tray.Tray, error)
 	newToken       func() (string, error)
 }
 
@@ -133,6 +139,7 @@ func defaultServerDeps() serverDeps {
 			return net.Listen("tcp", addr)
 		},
 		newWindow: newDesktopWindow,
+		newTray:   tray.New,
 		newToken:  generateToken,
 	}
 }
@@ -178,7 +185,8 @@ func listenerPort(ln net.Listener) (int, error) {
 
 // desktopControl 是 http.Control 的核心侧实现。
 //
-// webview 形态：ShowWindow 拉起（或复用）窗口子进程，Stop 往 stopCh 发信号。
+// webview 形态：ShowWindow 激活已有窗口（没有窗口时才拉起窗口子进程），
+// EnterLightweight 关掉窗口，Stop 往 stopCh 发信号。
 // http-only 形态：不接窗口（wm == nil），Status().Mode == "http-only" 让
 // /control/show-window 返回 409。
 type desktopControl struct {
@@ -186,15 +194,36 @@ type desktopControl struct {
 	stopCh chan struct{}
 	wm     windowManager
 
-	// mu 串行化窗口启动判断，避免并发 ShowWindow 拉起两个等待 goroutine。
-	mu sync.Mutex
+	// mu 串行化窗口启动判断，避免并发 ShowWindow 拉起两个等待 goroutine；
+	// 同时保护 onChange（托盘刷新菜单的回调）。
+	mu       sync.Mutex
+	onChange func(windowRunning bool)
 }
 
 var _ httpx.Control = (*desktopControl)(nil)
 
-// ShowWindow 拉起窗口子进程（已在跑时 Supervisor.Start 是 no-op）。
+// ShowWindow 打开界面：窗口已在跑时激活已有窗口（Review Focus #3：第二次
+// 点击不能再拉起一个 UI 进程），只在没有窗口时才 Start。
 func (c *desktopControl) ShowWindow() error {
+	if c.wm == nil {
+		return errors.New("window support unavailable")
+	}
+	if c.wm.State() == desktop.StateWindow {
+		// 激活过程中窗口刚好退出（ErrNoWindow）→ 继续走 Start 拉起新窗口。
+		if err := c.wm.Activate(); !errors.Is(err, desktop.ErrNoWindow) {
+			return err
+		}
+	}
 	return c.startWindow()
+}
+
+// EnterLightweight 进入轻量模式：关掉窗口、核心留在后台继续服务。
+// 没有窗口时是幂等的 no-op（Supervisor.CloseWindow 返回 nil）。
+func (c *desktopControl) EnterLightweight() error {
+	if c.wm == nil {
+		return errors.New("window support unavailable")
+	}
+	return c.wm.CloseWindow()
 }
 
 // startWindow 拉起窗口并在后台等它退出；窗口退出只记日志，核心继续运行。
@@ -203,18 +232,41 @@ func (c *desktopControl) startWindow() error {
 		return errors.New("window support unavailable")
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.wm.State() == desktop.StateWindow {
+		c.mu.Unlock()
 		return nil
 	}
 	if err := c.wm.Start(); err != nil {
+		c.mu.Unlock()
 		return err
 	}
+	c.mu.Unlock()
+	c.notifyChange()
 	go func() {
 		code := c.wm.Wait()
 		fmt.Fprintf(os.Stdout, "窗口已关闭，应用在后台运行 (exit=%d)\n", code)
+		c.notifyChange()
 	}()
 	return nil
+}
+
+// setOnChange 注册窗口状态变化回调（参数为当前是否有窗口在跑）。回调在
+// 窗口拉起成功和窗口退出后触发，供托盘刷新菜单项。
+func (c *desktopControl) setOnChange(fn func(windowRunning bool)) {
+	c.mu.Lock()
+	c.onChange = fn
+	c.mu.Unlock()
+}
+
+// notifyChange 读取当前窗口状态并通知 onChange。状态读取与回调在 mu 内
+// 串行化，避免两次通知交错导致托盘显示过期状态。
+func (c *desktopControl) notifyChange() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.onChange == nil {
+		return
+	}
+	c.onChange(c.wm != nil && c.wm.State() == desktop.StateWindow)
 }
 
 // Stop 通知主循环退出。必须是非阻塞的：HTTP handler 同步调用它后才写 200。
@@ -230,6 +282,47 @@ func (c *desktopControl) Stop() error {
 func (c *desktopControl) Status() httpx.ControlStatus {
 	running := c.wm != nil && c.wm.State() == desktop.StateWindow
 	return httpx.ControlStatus{Mode: c.mode, WindowRunning: running}
+}
+
+// 托盘菜单文案（硬编码中文，与 internal/tray 的菜单示例保持一致；不含
+// 任何内部路线词）。
+const (
+	trayLabelOpen        = "打开界面"
+	trayLabelLightweight = "进入轻量模式"
+	trayLabelQuit        = "退出"
+)
+
+// trayItems 构造托盘的三个菜单项。纯函数：只依赖「窗口是否在跑」和三个
+// 回调，便于单测。
+//
+// Tray 接口只能表达「勾选」（没有单独的禁用态），因此「进入轻量模式」的
+// Checked 表示轻量模式当前是否生效：窗口没在跑（核心退到后台）时勾选，
+// 窗口在跑时未勾选。已生效时再点该项只是幂等的 CloseWindow。
+func trayItems(windowRunning bool, open, lightweight, quit func()) []tray.Item {
+	return []tray.Item{
+		{Label: trayLabelOpen, Action: open},
+		{Label: trayLabelLightweight, Action: lightweight, Checked: !windowRunning},
+		{Label: trayLabelQuit, Action: quit},
+	}
+}
+
+// trayActions 返回托盘三项菜单对应的动作。动作失败只记日志，不退出核心。
+func trayActions(ctl *desktopControl) (open, lightweight, quit func()) {
+	open = func() {
+		if err := ctl.ShowWindow(); err != nil {
+			fmt.Fprintf(os.Stderr, "托盘: 打开界面失败: %v\n", err)
+		}
+	}
+	lightweight = func() {
+		if err := ctl.EnterLightweight(); err != nil {
+			fmt.Fprintf(os.Stderr, "托盘: 进入轻量模式失败: %v\n", err)
+		}
+	}
+	quit = func() {
+		// 与 /control/stop 同一条路径：非阻塞通知主循环退出。
+		_ = ctl.Stop()
+	}
+	return open, lightweight, quit
 }
 
 // startupProbe 在启动早期（keystore/bootstrap/监听之前）检查是否已有活实例。
@@ -381,6 +474,27 @@ func runServerWith(opts *cli.ServeOptions, d serverDeps) error {
 		fmt.Fprintln(os.Stdout, "webview mode: 窗口已拉起（关闭窗口后核心继续在后台运行；`little-timer stop` 退出）")
 	} else {
 		fmt.Fprintln(os.Stdout, "http-only mode: send SIGTERM (Ctrl+C) or run `little-timer stop` to quit")
+	}
+
+	// 5b. 托盘：webview 形态默认创建（--no-tray 跳过；http-only 不建）。
+	// 托盘宿主不可用（无 StatusNotifierWatcher 等）只记日志，核心照常常驻，
+	// 不阻塞启动、不影响退出。defer Close 保证任何退出路径都清掉图标。
+	if !opts.HTTPOnly && !opts.NoTray {
+		t, trayErr := d.newTray()
+		if trayErr != nil {
+			fmt.Fprintf(os.Stderr, "托盘不可用，核心继续在后台运行: %v\n", trayErr)
+		} else {
+			defer t.Close()
+			open, lightweight, quit := trayActions(ctl)
+			t.OnActivate(open)
+			// 先挂状态回调，再按当前状态刷一次菜单：窗口退出若发生在
+			// 托盘创建过程中，waiter 的通知不会丢。
+			ctl.setOnChange(func(windowRunning bool) {
+				t.SetItems(trayItems(windowRunning, open, lightweight, quit))
+			})
+			ctl.notifyChange()
+			fmt.Fprintln(os.Stdout, "托盘已创建（--no-tray 可关闭）")
+		}
 	}
 
 	sigCh := make(chan os.Signal, 1)

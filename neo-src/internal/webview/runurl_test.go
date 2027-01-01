@@ -18,3 +18,16 @@ func TestRunURLStubReturnsNotCompiledIn(t *testing.T) {
 		t.Fatalf("RunURL error = %q, want it to contain %q", err.Error(), "webview support not compiled in")
 	}
 }
+
+// TestStubErrorsShareMessage 确认 Run / RunURL 两个空实现返回同一份
+// 可操作错误（避免两条文案漂移）。
+func TestStubErrorsShareMessage(t *testing.T) {
+	runErr := Run()
+	urlErr := RunURL("http://127.0.0.1:8080/")
+	if runErr == nil || urlErr == nil {
+		t.Fatalf("Run()/RunURL() = %v / %v, want both non-nil", runErr, urlErr)
+	}
+	if runErr.Error() != urlErr.Error() {
+		t.Fatalf("Run error = %q\nRunURL error = %q\nwant identical messages", runErr, urlErr)
+	}
+}

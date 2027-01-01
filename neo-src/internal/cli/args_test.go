@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -255,7 +256,25 @@ func TestUISubcommandRequiresURL(t *testing.T) {
 func TestUISubcommandNoHookErrors(t *testing.T) {
 	root := NewRootCmd(Hooks{})
 	root.SetArgs([]string{"ui", "--url", "http://127.0.0.1:8080/"})
-	if err := root.Execute(); err == nil {
+	err := root.Execute()
+	if err == nil {
 		t.Fatal("want error when UI hook is nil")
+	}
+	if !strings.Contains(err.Error(), "webview support not compiled in") {
+		t.Fatalf("err = %q, want webview-not-compiled hint", err.Error())
+	}
+}
+
+// TestUISubcommandNoHookReportedBeforeMissingURL 确认未接线的错误优先于
+// --url 必填检查（「重新带 -tags webview 编译」比补 flag 更说明问题）。
+func TestUISubcommandNoHookReportedBeforeMissingURL(t *testing.T) {
+	root := NewRootCmd(Hooks{})
+	root.SetArgs([]string{"ui"})
+	err := root.Execute()
+	if err == nil {
+		t.Fatal("want error when UI hook is nil")
+	}
+	if !strings.Contains(err.Error(), "webview support not compiled in") {
+		t.Fatalf("err = %q, want webview-not-compiled hint before --url check", err.Error())
 	}
 }

@@ -223,11 +223,12 @@ func newUICmd(fn UIFunc) *cobra.Command {
 		Use:   "ui",
 		Short: "Open the Little Timer window (webview) and block until it closes",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			if url == "" {
-				return fmt.Errorf("ui: --url is required")
-			}
+			// 先报「未接线」：没带 -tags webview 编译出的二进制，补 flag 也没用。
 			if fn == nil {
 				return fmt.Errorf("ui: webview support not compiled in — rebuild with `-tags webview`")
+			}
+			if url == "" {
+				return fmt.Errorf("ui: --url is required")
 			}
 			return fn(url)
 		},

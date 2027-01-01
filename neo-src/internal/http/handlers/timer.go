@@ -41,6 +41,13 @@ func buildStateResponse(state *domain.ClockState, modeKey string, timezone int8,
 		"loop_total":     state.GetLoopTotal(),
 		"rest_remaining": state.GetRestRemainingTime(),
 		"timezone":       timezone,
+		// 窗口重建后的水合字段：前端据此还原显示状态，不依赖本地计数重放。
+		"is_paused":     state.IsPaused(),
+		"started":       state.HasStarted(),
+		"work_duration": state.GetWorkDurationSeconds(),
+		"rest_duration": state.GetRestDurationSeconds(),
+		"loop_count":    state.GetLoopCount(),
+		"remaining":     state.GetRemainingSeconds(),
 	}
 	if habitID != nil {
 		out["habit_id"] = *habitID

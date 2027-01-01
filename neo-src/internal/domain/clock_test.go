@@ -605,6 +605,85 @@ func TestRunReadsFromEventChannel(t *testing.T) {
 	}
 }
 
+// 计时快照测试 —— 暂停冻结与未启动归零。
+
+func TestElapsedFrozenWhilePaused(t *testing.T) {
+	m := NewClockManager(NewDefaultClockTaskConfig())
+	defer m.Deinit()
+	m.HandleEvent(UserStartTimerEvent{})
+	m.HandleEvent(UserPauseTimerEvent{})
+	// 暂停后经过真实时间，elapsed 必须冻结在暂停点
+	got := m.Update().GetElapsedSeconds()
+	if got < 0 || got > 1 {
+		t.Fatalf("elapsed while paused = %d, want frozen value in [0,1]", got)
+	}
+}
+
+func TestElapsedZeroBeforeStart(t *testing.T) {
+	m := NewClockManager(NewDefaultClockTaskConfig())
+	defer m.Deinit()
+	if got := m.Update().GetElapsedSeconds(); got != 0 {
+		t.Fatalf("elapsed before start = %d, want 0", got)
+	}
+}
+
+// TestElapsedDoesNotGrowWhilePaused 把墙钟往前推，验证暂停后 elapsed 真的
+// 冻结在暂停点 —— 旧实现 (now-start-paused)/1000 会继续增长到 100。
+func TestElapsedDoesNotGrowWhilePaused(t *testing.T) {
+	m := NewClockManager(NewDefaultClockTaskConfig())
+	defer m.Deinit()
+
+	m.HandleEvent(UserStartTimerEvent{})
+	// 模拟「已运行 50 秒」：把启动墙钟回溯 50 秒。
+	m.state.Countdown.StartTimeMs = NowMs() - 50_000
+	m.HandleEvent(UserPauseTimerEvent{}) // ElapsedAtPause ≈ 50000
+
+	// 模拟暂停之后又过了 50 秒墙钟（不改动 ElapsedAtPause）。
+	m.state.Countdown.StartTimeMs -= 50_000
+
+	got := m.Update().GetElapsedSeconds()
+	if got < 49 || got > 51 {
+		t.Fatalf("elapsed while paused = %d, want frozen near 50", got)
+	}
+	// 剩余秒数同样基于冻结的 elapsed 推导。
+	if r := m.Update().GetRemainingSeconds(); r < 25*60-52 || r > 25*60-48 {
+		t.Fatalf("remaining while paused = %d, want near %d", r, 25*60-50)
+	}
+}
+
+// TestElapsedFrozenAfterFinish 保证 UserFinishTimerEvent 冻结时把当时的
+// 已用时间记进 ElapsedAtPause —— 否则按暂停冻结语义，结束后的 elapsed
+// 会读成 0。
+func TestElapsedFrozenAfterFinish(t *testing.T) {
+	t.Run("countdown", func(t *testing.T) {
+		m := NewClockManager(NewDefaultClockTaskConfig())
+		defer m.Deinit()
+
+		m.HandleEvent(UserStartTimerEvent{})
+		m.state.Countdown.StartTimeMs = NowMs() - 30_000 // 已运行 30 秒
+		m.HandleEvent(UserFinishTimerEvent{})
+
+		got := m.Update().GetElapsedSeconds()
+		if got < 29 || got > 31 {
+			t.Fatalf("elapsed after finish = %d, want frozen near 30", got)
+		}
+	})
+
+	t.Run("stopwatch", func(t *testing.T) {
+		m := NewClockManager(cfgStopwatch(3600))
+		defer m.Deinit()
+
+		m.HandleEvent(UserStartTimerEvent{})
+		m.state.Stopwatch.StartTimeMs = NowMs() - 42_000
+		m.HandleEvent(UserFinishTimerEvent{})
+
+		got := m.Update().GetElapsedSeconds()
+		if got < 41 || got > 43 {
+			t.Fatalf("elapsed after finish = %d, want frozen near 42", got)
+		}
+	})
+}
+
 // TestUpdate_ReturnsSnapshotNotInternalState 保证 Update() 交给调用方的是
 // 一份快照，而不是内部状态本身 —— 否则 HTTP 层与计时 goroutine 会并发
 // 读写同一份 ClockState（数据竞态）。

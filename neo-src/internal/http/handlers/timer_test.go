@@ -134,6 +134,45 @@ func TestTimer_GetState_TimezonePresent(t *testing.T) {
 	}
 }
 
+// TestTimerState_HydrationFields 保证 GET /api/state 带上窗口重建后水合
+// 计时进度所需的字段（未启动时的取值：started=false、is_paused=true）。
+func TestTimerState_HydrationFields(t *testing.T) {
+	a := newTestApp(t)
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("app", a)
+		c.Next()
+	})
+	r.GET("/api/state", TimerState)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/state: code = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response not JSON: %v", err)
+	}
+
+	for _, key := range []string{"is_paused", "started", "work_duration", "rest_duration", "loop_count", "remaining"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("missing key %q in state response", key)
+		}
+	}
+
+	if started, ok := got["started"].(bool); !ok || started {
+		t.Errorf("started = %v, want false (未启动)", got["started"])
+	}
+	if paused, ok := got["is_paused"].(bool); !ok || !paused {
+		t.Errorf("is_paused = %v, want true (未启动)", got["is_paused"])
+	}
+}
+
 func TestTimer_GetProgress_NoActiveSession(t *testing.T) {
 	a := newTestApp(t)
 	r := setupTestRouter(t, a)

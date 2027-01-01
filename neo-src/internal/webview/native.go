@@ -20,7 +20,8 @@ func run() error { return openWindow(appURL, nil) }
 
 // runURL 是 RunURL(url) 的原生实现：打开 url 的窗口，并在收到
 // SIGINT/SIGTERM（Windows 为 Ctrl+C / os.Interrupt）时经 Dispatch 在
-// 主线程安全终止窗口。
+// 主线程安全终止窗口；Linux 上收到 SIGUSR1 时经 Dispatch 在 GTK 主线程
+// 调 gtk_window_present 把已有窗口带到前台（SIGUSR1 处理见 signals_unix.go）。
 func runURL(url string) error { return openWindow(url, installSignalTerminate) }
 
 // openWindow 创建窗口、导航到 url 并阻塞到窗口关闭。

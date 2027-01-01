@@ -44,6 +44,18 @@ func (s State) String() string {
 	}
 }
 
+// ErrNoWindow 表示当前没有窗口进程在跑（Activate 无法激活已有窗口，调用方
+// 应转去 Start）。
+var ErrNoWindow = errors.New("desktop: no window process running")
+
+// windowTitle 是窗口标题字面量，必须与 internal/webview 的 Title 相同
+// （两边各写一次常量并在测试里钉住相等，避免 desktop 包链接 webview /
+// GTK）。Windows 上按标题 FindWindowW 激活/关窗依赖它。
+const windowTitle = "Little Timer"
+
+// WindowTitle 返回窗口标题（= internal/webview.Title 的同一字面量）。
+func WindowTitle() string { return windowTitle }
+
 // process 是窗口子进程的最小句柄。
 //
 // 把 *exec.Cmd 包一层而不是直接用 *exec.Cmd，是为了测试能注入假启动器
@@ -53,6 +65,12 @@ type process interface {
 	Wait() int
 	// Signal 请求进程结束（unix: SIGTERM；windows: Kill）。
 	Signal() error
+	// Activate 把已有窗口带到前台（unix: SIGUSR1；windows: FindWindowW +
+	// ShowWindow + SetForegroundWindow）。
+	Activate() error
+	// CloseWindow 请求窗口优雅关闭（unix: SIGTERM；windows: WM_CLOSE，
+	// 找不到窗口时回落 Kill）。
+	CloseWindow() error
 }
 
 // spawnFunc 拉起一个子进程并返回它的句柄。
@@ -147,6 +165,36 @@ func (s *Supervisor) Stop() error {
 	return w.proc.Signal()
 }
 
+// Activate 激活已有窗口：窗口在跑时把激活请求交给窗口进程（unix：给子进程
+// 发 SIGUSR1，窗口收到后 gtk_window_present；windows：FindWindowW +
+// ShowWindow(SW_RESTORE) + SetForegroundWindow）。
+//
+// 没有窗口进程在跑时返回 ErrNoWindow —— 调用方据此转去 Start()。
+func (s *Supervisor) Activate() error {
+	s.mu.Lock()
+	w := s.cur
+	s.mu.Unlock()
+	if w == nil {
+		return ErrNoWindow
+	}
+	return w.proc.Activate()
+}
+
+// CloseWindow 请求窗口优雅关闭：unix 给子进程发 SIGTERM（窗口进程安全
+// 终止主循环）；windows 向窗口发 WM_CLOSE，找不到窗口时回落 Kill。
+//
+// 没有窗口进程时返回 nil（幂等，便于「进入轻量模式」等调用点直接调用）。
+// 只发请求、不等待退出；等待交给 Wait。
+func (s *Supervisor) CloseWindow() error {
+	s.mu.Lock()
+	w := s.cur
+	s.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+	return w.proc.CloseWindow()
+}
+
 // Wait 阻塞到窗口进程退出，并把状态置回 StateIdle。返回进程退出码。
 //
 // 没有窗口进程时立即返回：上一次窗口进程的退出码（从未拉起过则是 0）。
@@ -202,4 +250,20 @@ func (p *execProcess) Signal() error {
 		return nil
 	}
 	return terminateProcess(p.cmd.Process)
+}
+
+// Activate 激活已有窗口（平台差异见 activate_unix.go / activate_windows.go）。
+func (p *execProcess) Activate() error {
+	if p.cmd.Process == nil {
+		return nil
+	}
+	return activateProcess(p.cmd.Process)
+}
+
+// CloseWindow 请求窗口优雅关闭（平台差异见 activate_unix.go / activate_windows.go）。
+func (p *execProcess) CloseWindow() error {
+	if p.cmd.Process == nil {
+		return nil
+	}
+	return closeWindowProcess(p.cmd.Process)
 }

@@ -28,6 +28,19 @@ func terminateOnMainThread(w windowControl) {
 	w.Dispatch(func() { w.Terminate() })
 }
 
+// presentOnMainThread 经 Dispatch 把「把窗口带到前台」排到窗口主线程执行
+// （GTK 的 gtk_window_present 必须在 GTK 主线程上调）。
+//
+// present 为 nil（非 Linux 或未带 webview tag 的构建）时什么也不做 ——
+// Windows 的激活由核心侧 FindWindowW + SetForegroundWindow 完成，窗口进程
+// 不需要响应信号。
+func presentOnMainThread(w windowControl, present func()) {
+	if present == nil {
+		return
+	}
+	w.Dispatch(present)
+}
+
 // missingDisplay 报告当前环境是否缺少可用图形显示（仅 Linux 有意义）。
 //
 // Linux 上 gtk_init_check 失败会让 vendored webview_go 拿到空的原生句柄，

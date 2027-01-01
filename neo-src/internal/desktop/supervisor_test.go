@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"little-timer/internal/webview"
 )
 
 // fakeSpawner 是测试用的假启动器：记录调用、控制退出时机、
@@ -17,12 +19,14 @@ import (
 type fakeSpawner struct {
 	err error
 
-	mu       sync.Mutex
-	starts   int
-	signals  int
-	lastExe  string
-	lastArgs []string
-	exitCh   chan int
+	mu        sync.Mutex
+	starts    int
+	signals   int
+	activates int
+	closes    int
+	lastExe   string
+	lastArgs  []string
+	exitCh    chan int
 }
 
 func (f *fakeSpawner) spawn(exe string, args []string) (process, error) {
@@ -64,6 +68,20 @@ func (p *fakeProc) Wait() int {
 func (p *fakeProc) Signal() error {
 	p.f.mu.Lock()
 	p.f.signals++
+	p.f.mu.Unlock()
+	return nil
+}
+
+func (p *fakeProc) Activate() error {
+	p.f.mu.Lock()
+	p.f.activates++
+	p.f.mu.Unlock()
+	return nil
+}
+
+func (p *fakeProc) CloseWindow() error {
+	p.f.mu.Lock()
+	p.f.closes++
 	p.f.mu.Unlock()
 	return nil
 }
@@ -223,6 +241,85 @@ func TestStopSignalsRunningWindow(t *testing.T) {
 	}
 	if fake.signals != 1 {
 		t.Fatalf("signals after exit = %d, want 1", fake.signals)
+	}
+}
+
+// TestActivateForwardsToRunningWindow 确认窗口在跑时 Activate 把激活请求
+// 转发给窗口进程句柄（unix: SIGUSR1；windows: FindWindowW 路径）；没有
+// 窗口时返回 ErrNoWindow，让调用方转去 Start()。
+func TestActivateForwardsToRunningWindow(t *testing.T) {
+	fake := &fakeSpawner{}
+	s := newForTest(fake, "/fake/ui", "http://x/")
+	if err := s.Activate(); !errors.Is(err, ErrNoWindow) {
+		t.Fatalf("activate while idle = %v, want ErrNoWindow", err)
+	}
+	if fake.activates != 0 {
+		t.Fatalf("activates while idle = %d, want 0", fake.activates)
+	}
+
+	if err := s.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := s.Activate(); err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if fake.activates != 1 {
+		t.Fatalf("activates = %d, want 1", fake.activates)
+	}
+	if fake.signals != 0 || fake.closes != 0 {
+		t.Fatalf("activate must not signal/close window: signals=%d closes=%d", fake.signals, fake.closes)
+	}
+
+	fake.exit(0)
+	s.Wait()
+	if err := s.Activate(); !errors.Is(err, ErrNoWindow) {
+		t.Fatalf("activate after exit = %v, want ErrNoWindow", err)
+	}
+	if fake.activates != 1 {
+		t.Fatalf("activates after exit = %d, want 1", fake.activates)
+	}
+}
+
+// TestCloseWindowForwardsToRunningWindow 确认 CloseWindow 在有窗口时向窗口
+// 进程发关窗请求（unix: SIGTERM），没有窗口时幂等返回 nil。
+func TestCloseWindowForwardsToRunningWindow(t *testing.T) {
+	fake := &fakeSpawner{}
+	s := newForTest(fake, "/fake/ui", "http://x/")
+	if err := s.CloseWindow(); err != nil {
+		t.Fatalf("close while idle: %v", err)
+	}
+	if fake.closes != 0 {
+		t.Fatalf("closes while idle = %d, want 0", fake.closes)
+	}
+
+	if err := s.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := s.CloseWindow(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if fake.closes != 1 {
+		t.Fatalf("closes = %d, want 1", fake.closes)
+	}
+	if fake.signals != 0 {
+		t.Fatalf("close must not use Stop's terminate path: signals = %d", fake.signals)
+	}
+
+	fake.exit(0)
+	s.Wait()
+	if err := s.CloseWindow(); err != nil {
+		t.Fatalf("close after exit: %v", err)
+	}
+	if fake.closes != 1 {
+		t.Fatalf("closes after exit = %d, want 1", fake.closes)
+	}
+}
+
+// TestWindowTitleMatchesWebview 钉住 desktop 与 webview 两处窗口标题常量
+// 一致（Windows 上的激活/关窗按标题 FindWindowW；标题漂移会让激活失效）。
+func TestWindowTitleMatchesWebview(t *testing.T) {
+	if got := WindowTitle(); got != webview.Title {
+		t.Fatalf("desktop.WindowTitle() = %q, webview.Title = %q", got, webview.Title)
 	}
 }
 

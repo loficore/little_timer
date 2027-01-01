@@ -49,6 +49,14 @@ export CGO_ENABLED := "1"
 go-build:
         @cd {{go_src}} && go build -ldflags "-X little-timer/internal/app.Version={{app_version}}" -o bin/server ./cmd/server
 
+# 核心二进制：不带 webview tag，不链 GTK/WebKit（只链 libc）。
+go-build-core:
+        @cd {{go_src}} && go build -tags embed_ui -ldflags "-X little-timer/internal/app.Version={{app_version}}" -o bin/little-timer ./cmd/server
+
+# 窗口二进制：只负责开一个 webview 窗口，由核心按需拉起。
+go-build-ui:
+        @cd {{go_src}} && go build -tags "{{webview_tags}}" -o bin/little-timer-ui ./cmd/server
+
 go-test:
         @cd {{go_src}} && go test ./...
 

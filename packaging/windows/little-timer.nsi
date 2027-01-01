@@ -1,6 +1,6 @@
 ; Little Timer Windows 安装器（按用户安装，免 UAC）
 ; 构建: cd packaging/windows && makensis -DVERSION=<ver> -XOutFile=LittleTimer-setup.exe little-timer.nsi
-; 产物内含: LittleTimer.exe + 图标 + WebView2 evergreen bootstrapper（缺失时静默补装运行时）
+; 产物内含: LittleTimer.exe（核心）+ LittleTimerUI.exe（窗口）+ 图标 + WebView2 evergreen bootstrapper（缺失时静默补装运行时）
 
 Unicode true
 !include "MUI2.nsh"
@@ -8,6 +8,8 @@ Unicode true
 
 !define APPNAME "Little Timer"
 !define APPEXE "LittleTimer.exe"
+; 窗口二进制：核心按需拉起它（核心在同目录按这个文件名找）
+!define UIEXE "LittleTimerUI.exe"
 !define PUBLISHER "Little Timer Maintainers"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LittleTimer"
 !define WEBVIEW2_GUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -67,6 +69,7 @@ Section "核心组件" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
   File "build\${APPEXE}"
+  File "build\${UIEXE}"
   File "build\MicrosoftEdgeWebview2Setup.exe"
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\${APPEXE}"
@@ -116,6 +119,7 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\${APPEXE}"
+  Delete "$INSTDIR\${UIEXE}"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$INSTDIR\MicrosoftEdgeWebview2Setup.exe"
   RMDir /r "$INSTDIR"

@@ -40,7 +40,8 @@ if ! [[ "$VER" =~ ^[A-Za-z0-9._+]+$ ]]; then
 fi
 
 WORK="$ROOT/dist/package"
-BIN="$WORK/little-timer"
+BIN_CORE="$WORK/little-timer"
+BIN_UI="$WORK/little-timer-ui"
 RELEASE_RPM="webkit40"
 RELEASE_DEB="webkit41"
 
@@ -58,13 +59,28 @@ build_ui() {
     "$ROOT/scripts/stage-embedded-ui.sh"
 }
 
-build_binary() {
+# 核心二进制：不带 webview tag（只链 libc），界面资源由 embed_ui 内嵌。
+build_core() {
+    mkdir -p "$WORK"
+    cd "$ROOT/neo-src"
+    CGO_ENABLED=1 go build -buildvcs=false -tags embed_ui \
+        -ldflags "-s -w -X little-timer/internal/app.Version=$VER" \
+        -o "$BIN_CORE" ./cmd/server
+    echo "built $BIN_CORE ($(du -h "$BIN_CORE" | awk '{print $1}'), tags=embed_ui)"
+    # 核心链上 GTK/WebKit 就意味着轻量态地板从 25 MB 变 110 MB —— 直接失败。
+    bash "$ROOT/scripts/assert-core-links.sh" "$BIN_CORE"
+}
+
+# 窗口二进制：带 webview tag，只有它链 GTK/WebKit。
+build_window() {
     local webkit_tag="${1:-}"
     local webkit_pc="webkit2gtk-4.0"
-    local tags="webview,embed_ui"
+    local webkit_soname="libwebkit2gtk-4.0.so.37"
+    local tags="webview"
     if [ "$webkit_tag" = "webkit41" ]; then
         webkit_pc="webkit2gtk-4.1"
-        tags="webview,embed_ui,webkit41"
+        webkit_soname="libwebkit2gtk-4.1.so.0"
+        tags="webview,webkit41"
     fi
     pkg-config --exists gtk+-3.0 || die "gtk+-3.0 development files not found"
     pkg-config --exists "$webkit_pc" || die "$webkit_pc pkg-config entry not found"
@@ -72,16 +88,18 @@ build_binary() {
     cd "$ROOT/neo-src"
     CGO_ENABLED=1 go build -buildvcs=false -tags "$tags" \
         -ldflags "-s -w -X little-timer/internal/app.Version=$VER" \
-        -o "$BIN" ./cmd/server
-    echo "built $BIN ($(du -h "$BIN" | awk '{print $1}'), tags=$tags)"
+        -o "$BIN_UI" ./cmd/server
+    echo "built $BIN_UI ($(du -h "$BIN_UI" | awk '{print $1}'), tags=$tags)"
+    assert_needed "$BIN_UI" "$webkit_soname"
 }
 
 assert_needed() {
-    local want="$1"
-    readelf -d "$BIN" | grep -q "NEEDED.*${want}" || {
-        echo "binary NEEDED entries:" >&2
-        readelf -d "$BIN" | awk '/NEEDED/ {print "  " $NF}' >&2
-        die "binary does not link $want (check build tag / build image)"
+    local bin="$1"
+    local want="$2"
+    readelf -d "$bin" | grep -q "NEEDED.*${want}" || {
+        echo "binary NEEDED entries ($bin):" >&2
+        readelf -d "$bin" | awk '/NEEDED/ {print "  " $NF}' >&2
+        die "$bin does not link $want (check build tag / build image)"
     }
 }
 
@@ -104,13 +122,14 @@ EOF
         exit 1
     fi
 
-    build_binary
-    assert_needed libwebkit2gtk-4.0.so.37
+    build_core
+    build_window
 
     local top="$WORK/rpmbuild"
     /bin/rm -rf "$top"
     mkdir -p "$top"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
-    install -m755 "$BIN" "$top/SOURCES/little-timer"
+    install -m755 "$BIN_CORE" "$top/SOURCES/little-timer"
+    install -m755 "$BIN_UI" "$top/SOURCES/little-timer-ui"
     install -m755 "$ROOT/packaging/little-timer-desktop" "$top/SOURCES/little-timer-desktop"
     install -m644 "$ROOT/packaging/little-timer.desktop" "$top/SOURCES/little-timer.desktop"
     install -m644 "$ROOT/LICENSE" "$top/SOURCES/LICENSE"
@@ -139,7 +158,8 @@ make_deb() {
     mkdir -p "$debroot/DEBIAN" "$debroot/usr/bin" "$debroot/usr/share/applications" \
         "$debroot/usr/share/doc/little-timer"
 
-    install -Dm755 "$BIN" "$debroot/usr/bin/little-timer"
+    install -Dm755 "$BIN_CORE" "$debroot/usr/bin/little-timer"
+    install -Dm755 "$BIN_UI" "$debroot/usr/bin/little-timer-ui"
     install -Dm755 "$ROOT/packaging/little-timer-desktop" "$debroot/usr/bin/little-timer-desktop"
     install -Dm644 "$ROOT/packaging/little-timer.desktop" "$debroot/usr/share/applications/little-timer.desktop"
     install -Dm644 "$ROOT/LICENSE" "$debroot/usr/share/doc/little-timer/copyright"
@@ -162,7 +182,7 @@ Depends: ${shlibs:Depends}
 Description: Countdown, stopwatch and habit timer
  Local-first countdown/stopwatch with habits and GTD tasks.
 EOF
-    if (cd "$shlibdir" && dpkg-shlibdeps -O "$debroot/usr/bin/little-timer" > "$WORK/shlibs.out" 2> "$WORK/shlibs.err"); then
+    if (cd "$shlibdir" && dpkg-shlibdeps -O "$debroot/usr/bin/little-timer" "$debroot/usr/bin/little-timer-ui" > "$WORK/shlibs.out" 2> "$WORK/shlibs.err"); then
         depends="$(sed -n 's/^shlibs:Depends=//p' "$WORK/shlibs.out")"
     else
         echo "warning: dpkg-shlibdeps failed; falling back to explicit Depends" >&2
@@ -189,7 +209,8 @@ Provides: little-timer-webkit41
 Maintainer: Little Timer Maintainers <maintainers@example.invalid>
 Description: Countdown, stopwatch and habit timer
  Local-first countdown/stopwatch with habits, GTD tasks, daily planning
- and backups. This build links WebKitGTK 4.1. The desktop entry starts
+ and backups. This build ships the core server (little-timer) and the
+ WebKitGTK 4.1 window binary (little-timer-ui). The desktop entry starts
  the HTTP server and opens the system browser; a WebView window is
  available as a separate desktop action.
 EOF
@@ -271,16 +292,16 @@ run_rpm() {
 
 run_deb() {
     if [ "$INSIDE_DEB" = "1" ]; then
-        build_binary webkit41
-        assert_needed libwebkit2gtk-4.1.so.0
+        build_core
+        build_window webkit41
         make_deb
         return
     fi
 
     build_ui
     if command -v dpkg-deb >/dev/null 2>&1 && pkg-config --exists webkit2gtk-4.1; then
-        build_binary webkit41
-        assert_needed libwebkit2gtk-4.1.so.0
+        build_core
+        build_window webkit41
         make_deb
     else
         run_deb_container

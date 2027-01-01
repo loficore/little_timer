@@ -278,3 +278,34 @@ func TestUISubcommandNoHookReportedBeforeMissingURL(t *testing.T) {
 		t.Fatalf("err = %q, want webview-not-compiled hint before --url check", err.Error())
 	}
 }
+
+// TestStopSubcommandCallsStopFunc 确认 `stop` 从默认 DB 路径推导出
+// instance.json 路径并交给 Hooks.Stop。
+func TestStopSubcommandCallsStopFunc(t *testing.T) {
+	var got string
+	root := NewRootCmd(Hooks{Stop: func(p string) error { got = p; return nil }})
+	root.SetArgs([]string{"stop"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if !strings.HasSuffix(got, "instance.json") {
+		t.Fatalf("Stop instance path = %q, want .../instance.json", got)
+	}
+}
+
+// TestStopSubcommandNoHookErrors 确认未接线 Stop 回调时返回明确错误。
+func TestStopSubcommandNoHookErrors(t *testing.T) {
+	root := NewRootCmd(Hooks{})
+	root.SetArgs([]string{"stop"})
+	root.SetOut(new(bytes.Buffer))
+	root.SetErr(new(bytes.Buffer))
+	err := root.Execute()
+	if err == nil {
+		t.Fatal("want error when Stop hook is nil")
+	}
+	if !strings.Contains(err.Error(), "stop: not wired") {
+		t.Fatalf("err = %q, want stop: not wired", err.Error())
+	}
+}

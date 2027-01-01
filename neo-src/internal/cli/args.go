@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"little-timer/internal/app"
+	"little-timer/internal/instance"
 	"little-timer/internal/mcp"
 )
 
@@ -48,10 +49,14 @@ type ServeFunc func(*ServeOptions) error
 // UIFunc 是 ui 子命令的回调：打开一个指向给定 URL 的窗口并阻塞到窗口关闭。
 type UIFunc func(url string) error
 
+// StopFunc 是 stop 子命令的回调：读实例文件并请求已运行实例退出。
+type StopFunc func(instancePath string) error
+
 // Hooks 是 CLI 回调集合；nil 的字段对应的子命令返回「未接线」错误。
 type Hooks struct {
 	Serve ServeFunc
 	UI    UIFunc
+	Stop  StopFunc
 }
 
 // DefaultPort 是默认的 HTTP 监听端口。
@@ -129,6 +134,7 @@ func NewRootCmd(h Hooks) *cobra.Command {
 	root.AddCommand(newBackupCmd())
 	root.AddCommand(newMCPCmd(mcp.RunStdioProxy))
 	root.AddCommand(newUICmd(h.UI))
+	root.AddCommand(newStopCmd(opts, h.Stop))
 
 	return root
 }
@@ -235,6 +241,25 @@ func newUICmd(fn UIFunc) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&url, "url", "", "URL to open in the window")
 	return cmd
+}
+
+// stop —— 请求已在运行的核心实例退出（无 flag）。
+//
+// 只做接线：从 --db-path（默认即 defaultDBPath()）推导出同目录的
+// instance.json，交给回调去读并调用 POST /control/stop。真正的 HTTP 调用
+// 由 cmd/server 组装时注入，本包不认识网络。
+
+func newStopCmd(opts *ServeOptions, fn StopFunc) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "Ask a running Little Timer instance to quit",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if fn == nil {
+				return fmt.Errorf("stop: not wired")
+			}
+			return fn(instance.Path(opts.DBPath))
+		},
+	}
 }
 
 // version —— 打印 Version、BuildTime、GitCommit。

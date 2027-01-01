@@ -8,8 +8,13 @@ REMOTE_PATH := env_var_or_default("MY_ACT_REMOTE_PATH", "")
 ROOT := justfile_directory()
 
 # WebView 构建标签：默认链 webkit2gtk-4.0。只有 4.1 开发包的机器
-# （Fedora 43+、Ubuntu 24.04）在 justfile.local 里设
+# （Fedora 43+、Ubuntu 24.04）在 justfile.local 里 export
 # WEBVIEW_TAGS=webview,webkit41。
+#
+# 这里只给出「进程环境里没有该变量时」的兜底值。真正生效的值在 recipe 运行时
+# 从环境读（见各 recipe 的 ${WEBVIEW_TAGS:-...}）：justfile.local 的 export
+# 只注入 recipe 进程的环境，解析期 env_var_or_default 读不到它，
+# 只用 {{webview_tags}} 会让本机设置静默失效。
 webview_tags := env_var_or_default("WEBVIEW_TAGS", "webview")
 
 ci-run: go-build-check frontend-check
@@ -154,7 +159,7 @@ go-dev-webview:
         # webview 由 build tag 门控(internal/webview/native.go),不带 -tags webview
         # 编出来的是桩,窗口永远起不来。默认链 gtk3+webkit2gtk-4.0;
         # 只有 4.1 开发包的机器设 WEBVIEW_TAGS=webview,webkit41。
-        cd {{go_src}} && go build -tags {{webview_tags}} -o bin/server ./cmd/server && bin/server serve --webview --port $GO_PORT &
+        cd {{go_src}} && go build -tags "${WEBVIEW_TAGS:-{{webview_tags}}}" -o bin/server ./cmd/server && bin/server serve --webview --port $GO_PORT &
         GO_PID=$!
 
         echo ""
@@ -190,7 +195,7 @@ webview-headless:
 
 # WebView 生产形态（embed_ui）二进制，供 headless/内存测量使用。
 webview-build: stage-ui
-        @cd {{go_src}} && go build -tags "{{webview_tags}},embed_ui" -o bin/server-webview ./cmd/server
+        @cd {{go_src}} && go build -tags "${WEBVIEW_TAGS:-{{webview_tags}}},embed_ui" -o bin/server-webview ./cmd/server
 
 # 在无头 Mutter/Xvfb 里跑固定内存/CPU 场景，产物在 perf-out/memory-<时间戳>。
 webview-memory: webview-build
@@ -225,7 +230,7 @@ webview-cadence:
         PREVIEW_PID=$!
         until ss -tln | grep -q ':5173 '; do sleep 0.2; done
         trap 'kill $PREVIEW_PID 2>/dev/null; pkill -f "vite preview --port 5173" 2>/dev/null' EXIT INT TERM
-        cd {{go_src}} && go build -tags {{webview_tags}} -o bin/server ./cmd/server
+        cd {{go_src}} && go build -tags "${WEBVIEW_TAGS:-{{webview_tags}}}" -o bin/server ./cmd/server
         bin/server serve --webview --port $BACKEND_PORT 2>&1 | tee "$LOGF"
 
 go-run: go-build
@@ -264,7 +269,7 @@ webview-image:
 
 # 容器内构建（宿主没装 gtk/webkit 开发包时用；产物是 neo-src/bin/server）。
 webview-build-container:
-        @podman run --rm --network=host -v "{{ROOT}}:/workspace:Z" -v little-timer-gomod:/root/go/pkg/mod -v little-timer-gocache:/root/.cache/go-build -w /workspace little-timer-webview:latest bash -c 'mkdir -p neo-src/bin && cd neo-src && go build -tags "{{webview_tags}},embed_ui" -o bin/server ./cmd/server && cd .. && bash scripts/generate-bindings.sh'
+        @podman run --rm --network=host -e "WEBVIEW_TAGS=${WEBVIEW_TAGS:-{{webview_tags}}}" -v "{{ROOT}}:/workspace:Z" -v little-timer-gomod:/root/go/pkg/mod -v little-timer-gocache:/root/.cache/go-build -w /workspace little-timer-webview:latest bash -c 'mkdir -p neo-src/bin && cd neo-src && go build -tags "$WEBVIEW_TAGS,embed_ui" -o bin/server ./cmd/server && cd .. && bash scripts/generate-bindings.sh'
 
 # 打包发布产物：前端 build + go build (embed_ui) + tar.gz 到 dist/
 # 用法: just package [version] [embed_ui]

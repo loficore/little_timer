@@ -384,27 +384,32 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
                 paddingBottom: 'var(--layout-py)',
             }}>
                 <div className="mx-auto flex h-full w-full max-w-6xl flex-col justify-between">
-                <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4" style={{
+                {/* 顶部控制行：习惯选择 + 计时模式。
+                    移动端必须同行（学习桌面端）——两列等分整行宽度（grid 1fr 1fr），
+                    习惯名过长时截断；桌面端恢复内容宽度并排、居中。 */}
+                <div
+                    data-testid="timer-control-row"
+                    className="grid grid-cols-2 items-center gap-3 sm:flex sm:justify-center sm:gap-4" style={{
                     marginBottom: 'var(--layout-control-mb)',
                     gap: 'var(--layout-control-gap)',
                 }}>
                     <button
                       data-testid="timer-habit-picker"
-                      className="my-surface-card flex items-center gap-2 sm:gap-3 min-w-[170px] h-11 justify-between px-4 py-3 rounded-xl cursor-pointer"
+                      className="my-surface-card flex w-full min-w-0 items-center gap-2 sm:gap-3 h-11 justify-between px-3 sm:px-4 py-3 rounded-xl cursor-pointer sm:w-auto sm:flex-none sm:min-w-[170px]"
                       onClick={() => setShowHabitPicker(true)}
                     >
                         {selectedHabit ? (
                             <>
-                                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: selectedHabit.color }} />
-                                {selectedHabit.name}
+                                <span className="w-3 h-3 shrink-0 rounded-full" style={{ backgroundColor: selectedHabit.color }} />
+                                <span className="min-w-0 truncate">{selectedHabit.name}</span>
                             </>
                         ) : (
                             <>
-                                <PlusIconComponent className="h-5 w-5" />
-                                {t("timer.select_habit")}
+                                <PlusIconComponent className="h-5 w-5 shrink-0" />
+                                <span className="min-w-0 truncate">{t("timer.select_habit")}</span>
                             </>
                         )}
-                        <ChevronDownIconComponent className="h-4 w-4" />
+                        <ChevronDownIconComponent className="h-4 w-4 shrink-0" />
                     </button>
 
                     <DropdownSelect
@@ -417,6 +422,8 @@ export const TimerPage: FunctionalComponent<TimerPageProps> = ({
                         onChange={handleModeChange}
                         disabled={isRunning}
                         centered
+                        minWidth=""
+                        className="w-full min-w-0 sm:w-auto sm:flex-none sm:min-w-[170px]"
                     />
                 </div>
 

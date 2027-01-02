@@ -27,7 +27,7 @@ interface DropdownSelectProps {
   onChange: (value: string | number) => void;
   /** 是否禁用 */
   disabled?: boolean;
-  /** 触发器与浮层的最小宽度（CSS 长度） */
+  /** 触发器与浮层的最小宽度（CSS 长度）；传 "" 表示不设下限（由 class 控制） */
   minWidth?: string;
   /** 触发器按钮的 data-testid */
   dataTestId?: string;
@@ -35,6 +35,8 @@ interface DropdownSelectProps {
   optionDataTestId?: string;
   /** 触发器文字是否水平居中（默认左对齐 + 右侧箭头） */
   centered?: boolean;
+  /** 追加到根节点的 class（用于让下拉框跟随父级伸缩，如移动端与习惯按钮同行） */
+  className?: string;
 }
 
 const DropdownSelectBase: FunctionalComponent<DropdownSelectProps> = ({
@@ -46,6 +48,7 @@ const DropdownSelectBase: FunctionalComponent<DropdownSelectProps> = ({
   dataTestId,
   optionDataTestId: _optionDataTestId,
   centered = false,
+  className = "",
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -78,8 +81,8 @@ const DropdownSelectBase: FunctionalComponent<DropdownSelectProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative inline-block"
-      style={{ minWidth }}
+      className={`relative inline-block ${className}`}
+      style={{ minWidth: minWidth || undefined }}
     >
       {/* 选择器按钮 */}
       <button
@@ -129,7 +132,7 @@ const DropdownSelectBase: FunctionalComponent<DropdownSelectProps> = ({
           className="absolute top-full left-0 right-0 mt-2 my-surface-modal rounded-xl z-50 overflow-hidden transition-all duration-200"
           style={{
             boxShadow: `0 8px 24px 0 rgba(0, 0, 0, 0.2)`,
-            minWidth: minWidth,
+            minWidth: minWidth || undefined,
           }}
         >
           {options.map((option) => (
@@ -197,7 +200,8 @@ function arePropsEqual(prev: DropdownSelectProps, next: DropdownSelectProps): bo
     prev.minWidth !== next.minWidth ||
     prev.dataTestId !== next.dataTestId ||
     prev.optionDataTestId !== next.optionDataTestId ||
-    prev.centered !== next.centered
+    prev.centered !== next.centered ||
+    prev.className !== next.className
   ) {
     return false;
   }

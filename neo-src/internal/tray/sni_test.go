@@ -62,10 +62,19 @@ func TestSNIRoundTrip(t *testing.T) {
 	}
 
 	// SNI 属性：图标走 IconPixmap、IconName 为空、Menu 指向 /MenuBar。
-	var props map[string]dbus.Variant
-	if err := client.Object(impl.name, sniPath).
-		Call("org.freedesktop.DBus.Properties.GetAll", 0, sniInterface).Store(&props); err != nil {
-		t.Fatalf("Properties.GetAll(%s): %v", sniInterface, err)
+	//
+	// 不能把返回值 Store 进 map[string]dbus.Variant：godbus 的 Store 会把
+	// 变体拆成泛型值再用 MakeVariant 重新包一遍，重算出的签名是解码后的
+	// 泛型类型（aav / av），不是线上真实签名。直接读 Call body 里的变体
+	// 才能断言线上的签名。
+	call := client.Object(impl.name, sniPath).
+		Call("org.freedesktop.DBus.Properties.GetAll", 0, sniInterface)
+	if call.Err != nil {
+		t.Fatalf("Properties.GetAll(%s): %v", sniInterface, call.Err)
+	}
+	props, ok := call.Body[0].(map[string]dbus.Variant)
+	if !ok {
+		t.Fatalf("Properties.GetAll(%s) body = %T, want map[string]dbus.Variant", sniInterface, call.Body[0])
 	}
 	if id, ok := props["Id"].Value().(string); !ok || id != trayItemID {
 		t.Errorf("Id = %#v, want %q", props["Id"].Value(), trayItemID)

@@ -482,3 +482,46 @@ adb logcat -s LittleTimer:V | grep "settings.get"
 4. **WAL checkpoint 没触发**：`adb exec-out run-as com.littletimer ls -la databases/`，看有没有 `-wal` 和 `-shm` 文件。WAL 模式下未 checkpoint 的写入在 `-wal` 文件里，如果 App 被 `force-stop` 杀掉，可能没来得及 checkpoint。但这种情况通常 SQLite 下次启动会自动恢复，不至于"变回去"
 
 按这个候选列表逐个排查，基本能定位到根因。这就是 N1-N8 决策树的用法：从最外层（App 启动）一步步往里走，每一步要么通过、要么在失败处拿到 `error=` 字段直接定位问题。
+
+## 9. WebView 内核与 CSS 兼容基线（Chrome 92）
+
+### 9.1 症状：整页没有样式
+
+现象是 HTML 都在、但整页 CSS 不生效：元素纵向堆叠、无背景、底栏竖排、所有页面同时出现。
+
+根因是 **Tailwind v4 / daisyUI 5 生成的 CSS 基线是 Chrome 111+**，而 Android 设备的 WebView 可能停在很老的内核：
+
+| 设备 / WebView | 内核 | 结果 |
+|---|---|---|
+| 华为 EMUI 9，`com.huawei.webview 12.1.2.326` | **Chrome 92** | 无样式（`@layer` 整块被丢弃，203KB 样式表只解析出 188 条规则） |
+| 华为 EMUI 9，`com.huawei.webview 132.0.6.309` | Chromium 132 | 正常 |
+| 任意 Android 8/9 + Google WebView ≤138 | ≤138 | 正常（138 是最后一个支持 Android 8/9 的版本） |
+
+Chrome 92 不支持的关键语法：`@layer`（99+，未知 at-rule 带块 → 整块丢弃）、`:has()`（105+）、`dvh/svh/lvh`（108+）、`oklch()` / `color-mix()`（111+）。
+
+### 9.2 项目的兼容基线：Chrome 92
+
+Android 构建（`scripts/build-android.sh`）固定用 `ANDROID_COMPAT=1 pnpm run build`，
+由 `assets/postcss.android-compat.mjs` 在 CSS 产出阶段做降级：
+
+- `@layer` 展平（`@csstools/postcss-cascade-layers`）
+- `oklch()` → `rgb()/rgba()`（含带 alpha 表达式的场景；`oklab()`/`color-mix()` 由 `@csstools/postcss-oklab-function` 处理）
+- 选择器列表里剔除 `:has()` 分支（整条列表含无效选择器时旧浏览器会丢弃整条规则）
+- `dvh/svh/lvh` → `vh`
+
+`color-mix()` 只允许出现在 `@supports (color: color-mix(...))` 里（条件为假时整块跳过，静态回退在外层）。
+降级插件链末尾有 **构建期守卫**：产物里若仍残留上述任一语法，构建直接失败；`scripts/check-android-css-compat.mjs`
+还会对真正进 APK 的 `neo-src/cmd/server/assets/index.html` 再校验一次。
+
+**web / 桌面端构建不设 `ANDROID_COMPAT`**，保持现代 CSS；VRT 基线对应现代 CSS，Android 侧另由真机验证。
+
+### 9.3 升级设备 WebView（免 root）
+
+想直接在真机上用新内核（排查/验证用），华为设备可以覆盖升级 Huawei WebView（同包同签名，普通 `adb install --no-streaming -r`）：
+
+- 版本：`132.0.6.309`（standalone APK，min API 26，Chromium 132；不要用 Trichrome 的 2607/2610 zip，那些 min API 29，Android 9 装不上）
+- 装完 `adb shell dumpsys webviewupdate` 应显示 Preferred = `com.huawei.webview 132.0.6.309`
+- 注意：`adb install` 默认的 streamed 通道推 200MB+ 的 APK 会挂死（0 CPU、长时间无进展），必须加 `--no-streaming`
+
+升级前备份：`adb pull` 原包 + 保存 `dumpsys webviewupdate` 输出即可恢复。
+

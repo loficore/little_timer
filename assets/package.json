@@ -26,6 +26,8 @@
     "preact": "^10.28.2"
   },
   "devDependencies": {
+    "@csstools/postcss-cascade-layers": "^6.0.2",
+    "@csstools/postcss-oklab-function": "^5.0.18",
     "@eslint/js": "^9.39.1",
     "@playwright/test": "^1.65.1",
     "@preact/preset-vite": "^2.10.2",

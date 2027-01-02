@@ -26,7 +26,7 @@ import statistics
 import sys
 
 SCHEMA = 1
-APP_PROCESSES = ("server-webview", "WebKitWebProcess", "WebKitNetworkProcess")
+APP_PROCESSES = ("server-webview", "little-timer-ui", "WebKitWebProcess", "WebKitNetworkProcess")
 COLUMNS = ("ts", "phase", "process", "pid", "pss_kb", "uss_kb", "rss_kb", "cpu_ticks", "threads")
 INT_COLUMNS = ("ts", "pid", "pss_kb", "uss_kb", "rss_kb", "cpu_ticks", "threads")
 
@@ -185,7 +185,7 @@ def build(rows, scenario, environment, time_to_ready_ms=None, with_process_break
     phases = group_by_phase(rows)
     for name, phase_rows in phases.items():
         if not app_rows(phase_rows):
-            fail(f"阶段 {name} 没有应用进程样本（server-webview / WebKitWebProcess / WebKitNetworkProcess）")
+            fail(f"阶段 {name} 没有应用进程样本（server-webview / little-timer-ui / WebKitWebProcess / WebKitNetworkProcess）")
     # floor 加载的是空白页，没有计时场景，只要求 idle。
     for required in ("idle",) if scenario == "floor" else ("idle", "timer"):
         if required not in phases:

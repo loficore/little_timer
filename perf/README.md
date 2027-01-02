@@ -6,8 +6,8 @@
 ## 怎么跑
 
 ```bash
-# 1) 构建 release/embed 形态（-tags "webview,embed_ui"）的二进制
-just webview-build                  # 产物 neo-src/bin/server-webview
+# 1) 构建核心（-tags "webview,embed_ui"）与窗口（-tags "webview"）两个二进制
+just webview-build                  # 产物 neo-src/bin/server-webview + neo-src/bin/little-timer-ui
 # 4.1 开发包的机器（Ubuntu 24.04 / Fedora 43+）：
 WEBVIEW_TAGS=webview,webkit41 just webview-build
 
@@ -77,8 +77,9 @@ perf-out/memory-<时间戳>/
 ## 指标口径
 
 - 主指标 PSS（`/proc/<pid>/smaps_rollup` 的 `Pss:`），按阶段取后 50% 样本的中位数；
-  应用合计 = `server-webview` + `WebKitWebProcess` + `WebKitNetworkProcess`
-  （+ `WebKitGPUProcess`，存在时）。桌面合成器（Mutter / Xvfb）单独记录，不计入合计。
+  应用合计 = `server-webview` + `little-timer-ui` + `WebKitWebProcess` +
+  `WebKitNetworkProcess`（+ `WebKitGPUProcess`，存在时）。桌面合成器（Mutter / Xvfb）
+  单独记录，不计入合计。
 - USS 用 `Private_Clean + Private_Dirty + Private_Hugetlb`；RSS 只作辅助，不能单独下结论。
 - CPU = `/proc/<pid>/stat` 的 `utime+stime` 差分 / 墙钟 / `CLK_TCK`。
 - 进程每次采样都按 PPID 重新遍历，并按 `/proc/<pid>/exe` 的文件名归类

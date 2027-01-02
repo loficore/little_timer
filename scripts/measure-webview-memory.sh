@@ -9,8 +9,9 @@
 # 产物（默认 perf-out/memory-<时间戳>/）:
 #   samples.csv  metrics.json  screenshots/  app.log  display.env
 #
-# 前提: 已用 `just webview-build`（-tags "webview,embed_ui"）构建出 release/embed
-# 二进制；本机 8080 空闲（embedded URL 固定 8080）。数字只在同一 environment
+# 前提: 已用 `just webview-build` 构建出核心（server-webview，-tags "webview,embed_ui"）
+# 与同目录的窗口二进制（little-timer-ui，-tags "webview"）；本机 8080 空闲
+# （embedded URL 固定 8080）。数字只在同一 environment
 # （display/build/webkit/runner/wallpaper/carrier）之间比较。
 set -euo pipefail
 
@@ -474,7 +475,7 @@ sample_once() { # phase
     for pid in $pids; do
         name=$(proc_name "$pid")
         case "$name" in
-            server-webview|WebKitWebProcess|WebKitNetworkProcess|WebKitGPUProcess) ;;
+            server-webview|little-timer-ui|WebKitWebProcess|WebKitNetworkProcess|WebKitGPUProcess) ;;
             *) continue ;;
         esac
         local metrics

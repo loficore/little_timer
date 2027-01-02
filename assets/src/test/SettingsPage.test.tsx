@@ -2,6 +2,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/preact";
 import { SettingsPage } from "../Settings";
 
+const caps = vi.hoisted(() => ({ wallpaper: true }));
+vi.mock("../utils/platformApi", () => ({
+  get capabilities() {
+    return { timer: true, habits: true, backup: true, settings: true, credentials: true, tasks: true, wallpaper: caps.wallpaper };
+  },
+  isAndroid: false,
+  UnsupportedOnPlatformError: class extends Error {},
+}));
+
 vi.mock("../utils/apiClientSingleton", () => ({
   getAPIClient: vi.fn(() => ({
     getSettings: vi.fn().mockResolvedValue({
@@ -131,6 +140,16 @@ describe("SettingsPage", () => {
   it("应该渲染设置页面", () => {
     const { getByTestId } = render(<SettingsPage />);
     expect(getByTestId("header")).toBeTruthy();
+  });
+
+  it("wallpaper 能力关闭时不渲染壁纸图库 tab", () => {
+    caps.wallpaper = false;
+    try {
+      render(<SettingsPage />);
+      expect(screen.queryByTestId("tab-gallery")).toBeNull();
+    } finally {
+      caps.wallpaper = true;
+    }
   });
 
   it("应该显示 Header", () => {

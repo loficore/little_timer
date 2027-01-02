@@ -2,11 +2,23 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/preact";
 import { StatsPage } from "../Stats";
 
+const apiMock = vi.hoisted(() => ({
+  getHabits: vi.fn().mockResolvedValue([]),
+  getSessions: vi.fn().mockResolvedValue([]),
+  getTaskStats: vi.fn().mockResolvedValue({ created: 0, completed: 0, overdue_open: 0, by_project: [], by_tag: [] }),
+  getFocusStats: vi.fn().mockResolvedValue({ entries: [] }),
+}));
 vi.mock("../utils/apiClientSingleton", () => ({
-  getAPIClient: vi.fn(() => ({
-    getHabits: vi.fn().mockResolvedValue([]),
-    getSessions: vi.fn().mockResolvedValue([]),
-  })),
+  getAPIClient: vi.fn(() => apiMock),
+}));
+
+const caps = vi.hoisted(() => ({ tasks: true }));
+vi.mock("../utils/platformApi", () => ({
+  get capabilities() {
+    return { timer: true, habits: true, backup: true, settings: true, credentials: true, wallpaper: true, tasks: caps.tasks };
+  },
+  isAndroid: false,
+  UnsupportedOnPlatformError: class extends Error {},
 }));
 
 vi.mock("../utils/i18n", () => ({
@@ -85,6 +97,7 @@ vi.mock("chart.js", () => ({
 describe("StatsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    caps.tasks = true;
     chartJsMock.instances.length = 0;
     apexChartsMock.loaded = false;
   });
@@ -119,6 +132,17 @@ describe("StatsPage", () => {
   it("统计页不再渲染返回按钮（由全局导航承担）", () => {
     render(<StatsPage />);
     expect(screen.queryByRole("button", { name: /^(back|返回)$/i })).toBeNull();
+  });
+
+  it("tasks 能力关闭时不请求待办统计、不渲染待办统计卡片", async () => {
+    caps.tasks = false;
+    render(<StatsPage />);
+    await waitFor(() => {
+      expect(apiMock.getHabits).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId("todo-stats-card")).toBeNull();
+    expect(apiMock.getTaskStats).not.toHaveBeenCalled();
+    expect(apiMock.getFocusStats).not.toHaveBeenCalled();
   });
 
   it("没有数据时应该显示空状态", async () => {

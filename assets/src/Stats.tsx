@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useMemo } from "preact/hooks";
 import { Header } from "./components/Header";
 import { t } from "./utils/i18n";
 import { getAPIClient } from "./utils/apiClientSingleton";
+import { capabilities } from "./utils/platformApi";
 import { getToday, getDaysAgo } from "./utils/formatters";
 // 图表库收敛（Task 4）：统计页只依赖 chart.js 一套，静态 import 与动态 import
 // 在 viteSingleFile 产物里体积一致，静态写法更简单也少一次异步竞态。
@@ -262,7 +263,7 @@ export const StatsPage: FunctionalComponent = () => {
       // 待办统计与专注分组统计：独立容错，接口缺失/失败不影响习惯统计渲染。
       const range = startDate && endDate ? { from: startDate, to: endDate } : undefined;
       let taskStatsData: TaskStatsDTO | null = null;
-      if (typeof client.getTaskStats === "function") {
+      if (capabilities.tasks && typeof client.getTaskStats === "function") {
         try {
           taskStatsData = await client.getTaskStats(range);
         } catch (taskStatsError) {
@@ -272,7 +273,7 @@ export const StatsPage: FunctionalComponent = () => {
       setTaskStats(taskStatsData);
 
       let focusStatsData: FocusStatsDTO | null = null;
-      if (typeof client.getFocusStats === "function") {
+      if (capabilities.tasks && typeof client.getFocusStats === "function") {
         try {
           focusStatsData = await client.getFocusStats({
             ...(range ?? {}),
@@ -872,6 +873,7 @@ export const StatsPage: FunctionalComponent = () => {
           </div>
         </div>
 
+        {capabilities.tasks && (
         <div className="card my-surface-card" data-testid="todo-stats-card">
           <div className="card-body p-4">
             <h3 className="text-lg font-semibold mb-4">{t("stats.todo_section")}</h3>
@@ -959,6 +961,9 @@ export const StatsPage: FunctionalComponent = () => {
           </div>
         </div>
 
+        )}
+
+        {capabilities.tasks && (
         <div className="card my-surface-card">
           <div className="card-body p-4">
             <h3 className="text-lg font-semibold mb-4">{t("stats.focus_by_task")}</h3>
@@ -985,6 +990,8 @@ export const StatsPage: FunctionalComponent = () => {
             )}
           </div>
         </div>
+
+        )}
 
         {!selectedHabitId && (
           <div className="card my-surface-card">

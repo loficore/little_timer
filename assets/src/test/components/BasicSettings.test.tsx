@@ -42,6 +42,15 @@ vi.mock("../../utils/logger", () => ({
   setPerfDebugEnabled: vi.fn(),
 }));
 
+const caps = vi.hoisted(() => ({ wallpaper: true }));
+vi.mock("../../utils/platformApi", () => ({
+  get capabilities() {
+    return { timer: true, habits: true, backup: true, settings: true, credentials: true, tasks: true, wallpaper: caps.wallpaper };
+  },
+  isAndroid: false,
+  UnsupportedOnPlatformError: class extends Error {},
+}));
+
 vi.mock("../../utils/apiClientSingleton", () => ({
   getAPIClient: () => ({
     listWallpapers: vi.fn().mockResolvedValue([]),
@@ -155,6 +164,18 @@ describe("BasicSettings", () => {
 
       const element = container.querySelector("div");
       expect(element?.className).not.toContain("animate-slideUp");
+    });
+  });
+
+  describe("wallpaper 能力", () => {
+    it("wallpaper 能力关闭时不渲染壁纸入口", () => {
+      caps.wallpaper = false;
+      try {
+        render(<BasicSettings {...defaultProps} />);
+        expect(screen.queryByTestId("wallpaper-entry")).toBeNull();
+      } finally {
+        caps.wallpaper = true;
+      }
     });
   });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/preact";
+import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/preact";
 import type { ComponentChildren } from "preact";
 import type { PlatformCapabilities } from "../utils/platformApi";
 import { resolveWallpaperUrl } from "../utils/constants";
@@ -177,6 +177,24 @@ describe("App", () => {
   it("应该显示底部导航", () => {
     render(<App />);
     expect(screen.getByTestId("bottom-nav")).toBeTruthy();
+  });
+
+  it("底栏承载五个一级入口，顶部工具条已删除", () => {
+    render(<App />);
+    const nav = screen.getByTestId("bottom-nav");
+    for (const id of ["nav-timer", "nav-habits", "nav-tasks", "nav-stats", "nav-settings"]) {
+      expect(within(nav).getByTestId(id)).toBeTruthy();
+    }
+    expect(document.querySelector(".my-topbar-utility")).toBeNull();
+  });
+
+  it("tasks 能力关闭时底栏仍有统计与设置、无待办", () => {
+    mocks.capabilities = { ...mocks.capabilities, tasks: false };
+    render(<App />);
+    const nav = screen.getByTestId("bottom-nav");
+    expect(within(nav).queryByTestId("nav-tasks")).toBeNull();
+    expect(within(nav).getByTestId("nav-stats")).toBeTruthy();
+    expect(within(nav).getByTestId("nav-settings")).toBeTruthy();
   });
 
   it("点击导航到习惯页面", async () => {

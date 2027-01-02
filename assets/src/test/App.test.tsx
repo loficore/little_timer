@@ -174,6 +174,13 @@ describe("App", () => {
     expect(getByTestId("timer-page")).toBeTruthy();
   });
 
+  it("计时页包裹层是 flex 容器，TimerPage 可撑满高度", () => {
+    render(<App />);
+    const wrapper = screen.getByTestId("timer-page").parentElement;
+    expect(wrapper?.className).toContain("flex");
+    expect(wrapper?.className).toContain("flex-col");
+  });
+
   it("应该显示底部导航", () => {
     render(<App />);
     expect(screen.getByTestId("bottom-nav")).toBeTruthy();

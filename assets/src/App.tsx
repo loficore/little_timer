@@ -191,7 +191,7 @@ export const App = () => {
         {/* 主内容区 */}
         <main className="flex-1 flex flex-col overflow-hidden pb-20 lg:pb-0">
           <ErrorBoundary onError={handlePageError}>
-            <div className={page === "timer" ? "flex-1" : "hidden"}>
+            <div className={page === "timer" ? "flex-1 min-h-0 flex flex-col" : "hidden"}>
               <TimerPage
                 active={page === "timer"}
                 onHabitsClick={() => navigateTo("habits")}

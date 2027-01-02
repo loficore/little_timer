@@ -16,7 +16,6 @@ import { STORAGE_KEYS } from "./utils/constants";
 import { applyTheme, applyLightStyle } from "./hooks/useAppSettings";
 
 interface SettingsPageProps {
-  onBackClick?: () => void;
   wallpaper?: string;
   onWallpaperChange?: (wallpaper: string) => void;
 }
@@ -107,7 +106,6 @@ const DEFAULT_CONFIG: SettingsConfig = {
 };
 
 export const SettingsPage: FunctionalComponent<SettingsPageProps> = ({
-  onBackClick,
   wallpaper,
   onWallpaperChange,
 }) => {
@@ -441,8 +439,6 @@ export const SettingsPage: FunctionalComponent<SettingsPageProps> = ({
       >
         <Header
           title={t("common.settings_title")}
-          showBack={true}
-          onBackClick={onBackClick}
           showSettings={false}
         />
 

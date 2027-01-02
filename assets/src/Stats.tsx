@@ -11,10 +11,6 @@ import type { ArcElement, ChartConfiguration, Plugin } from "chart.js";
 import { isPerfDebugEnabled, isWebViewRuntime, logError, logPerf } from "./utils/logger";
 import type { FocusStatsDTO, TaskStatsDTO } from "./types/tasks";
 
-interface StatsPageProps {
-  onBackClick: () => void;
-}
-
 interface Habit {
   id: number;
   name: string;
@@ -128,7 +124,7 @@ const createDonutCenterTextPlugin = (state: DonutCenterTextState): Plugin<"dough
   },
 });
 
-export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) => {
+export const StatsPage: FunctionalComponent = () => {
   const [timeRange, setTimeRange] = useState<TimeRange>("week");
   const [uiTimeRange, setUiTimeRange] = useState<TimeRange>("week");
   const [habits, setHabits] = useState<Habit[]>([]);
@@ -817,8 +813,6 @@ export const StatsPage: FunctionalComponent<StatsPageProps> = ({ onBackClick }) 
       <Header
         title={t("stats.title") || "统计"}
         showSettings={false}
-        showBack={true}
-        onBackClick={onBackClick}
       />
 
       <div ref={statsScrollRef} className="flex-1 overflow-y-auto px-4 pb-4 space-y-6 min-h-0">

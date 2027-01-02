@@ -203,13 +203,10 @@ export const App = () => {
                 onSettingsClick={() => navigateTo("settings")}
               />
             )}
-            {page === "stats" && (
-              <StatsPage onBackClick={() => navigateTo("timer")} />
-            )}
+            {page === "stats" && <StatsPage />}
             {page === "tasks" && <TasksPage />}
             {page === "settings" && (
               <SettingsPage
-                onBackClick={() => navigateTo("timer")}
                 wallpaper={globalWallpaper}
                 onWallpaperChange={handleWallpaperChange}
               />

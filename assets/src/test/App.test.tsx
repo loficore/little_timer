@@ -230,22 +230,6 @@ describe("App", () => {
     });
   });
 
-  it("从设置页面返回应该显示计时页面", async () => {
-    render(<App />);
-
-    fireEvent.click(screen.getByTestId("nav-settings"));
-    await waitFor(() => {
-      expect(screen.getByTestId("settings-page")).toBeTruthy();
-    });
-
-    const backButton = screen.getByText("Back");
-    fireEvent.click(backButton);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("timer-page")).toBeTruthy();
-    });
-  });
-
   it("navigateTo 函数应该正确更新页面", async () => {
     const { getByTestId, rerender } = render(<App />);
 

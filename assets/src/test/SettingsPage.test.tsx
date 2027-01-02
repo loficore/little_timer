@@ -78,10 +78,10 @@ vi.mock("../utils/i18n", () => ({
 }));
 
 vi.mock("../components/Header", () => ({
-  Header: ({ title, onBackClick }: any) => (
+  Header: ({ title, showBack, onBackClick }: any) => (
     <div data-testid="header">
       <span data-testid="header-title">{title}</span>
-      <button onClick={onBackClick}>Back</button>
+      {showBack && <button onClick={onBackClick}>Back</button>}
     </div>
   ),
 }));
@@ -149,16 +149,9 @@ describe("SettingsPage", () => {
     expect(screen.queryByTestId("tab-stopwatch")).toBeNull();
   });
 
-  it("点击返回按钮应该调用 onBackClick", async () => {
-    const onBackClick = vi.fn();
-    render(<SettingsPage onBackClick={onBackClick} />);
-
-    await waitFor(() => {
-      const backButton = screen.getByText("Back");
-      fireEvent.click(backButton);
-    });
-
-    expect(onBackClick).toHaveBeenCalled();
+  it("设置页不再渲染返回按钮（由全局导航承担）", () => {
+    render(<SettingsPage />);
+    expect(screen.queryByRole("button", { name: /^(back|返回)$/i })).toBeNull();
   });
 
   it("应该渲染基本设置", async () => {

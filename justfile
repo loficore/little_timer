@@ -55,7 +55,7 @@ go-build-core:
 
 # 窗口二进制：只负责开一个 webview 窗口，由核心按需拉起。
 go-build-ui:
-        @cd {{go_src}} && go build -tags "{{webview_tags}}" -o bin/little-timer-ui ./cmd/server
+        @cd {{go_src}} && go build -tags "${WEBVIEW_TAGS:-{{webview_tags}}}" -o bin/little-timer-ui ./cmd/server
 
 go-test:
         @cd {{go_src}} && go test ./...

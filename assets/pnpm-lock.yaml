@@ -21,6 +21,12 @@ importers:
         specifier: ^10.28.2
         version: 10.29.7
     devDependencies:
+      '@csstools/postcss-cascade-layers':
+        specifier: ^6.0.2
+        version: 6.0.2(postcss@8.5.19)
+      '@csstools/postcss-oklab-function':
+        specifier: ^5.0.18
+        version: 5.0.18(postcss@8.5.19)
       '@eslint/js':
         specifier: ^9.39.1
         version: 9.39.5
@@ -184,6 +190,64 @@ packages:
   '@babel/types@7.29.7':
     resolution: {integrity: sha512-4zBIxpPzowiZpusoFkyGVwakdRJUyuH5PxQ/PrqghfdFWWasvnCdPfQXHrenDai+gyLARulZjZowCOj6fjT4pA==}
     engines: {node: '>=6.9.0'}
+
+  '@csstools/color-helpers@6.1.3':
+    resolution: {integrity: sha512-c6CpX5G1pvuOKTXiRFJ54Lzc8zQrZ3qUjp44QC5DJNt1OmA1vmfUxOMCcKdDqsvffVDG0/MHnY63J+Mn0nmdUg==}
+    engines: {node: '>=20.19.0'}
+
+  '@csstools/css-calc@3.4.5':
+    resolution: {integrity: sha512-U8Af2nqjJpKXkDfywDa+VXz+0xB8PIoQRRnnF7rnpn6Vt4j0Vjl3CRhYMUPPtICLVx52NYetY8tB8WK36UXzjg==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      '@csstools/css-parser-algorithms': ^4.0.4
+      '@csstools/css-tokenizer': ^4.0.3
+
+  '@csstools/css-color-parser@4.2.9':
+    resolution: {integrity: sha512-sgwRdcJ4t6Yjzhv2AZXMztwN33Z5zd6u6+0UbsDkNMtidlxiSpvLegXbOXNogTi730IXgVdDjQ9YGfO9lLsOEw==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      '@csstools/css-parser-algorithms': ^4.0.4
+      '@csstools/css-tokenizer': ^4.0.3
+
+  '@csstools/css-parser-algorithms@4.0.4':
+    resolution: {integrity: sha512-H5s45NylqJue5aRodCu7zbN5EGsxEtETeqBqmf9t4NmqBqAMIsWUu00N0GIIzGdFfMDhTLRaWH9BftG42aZeDw==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      '@csstools/css-tokenizer': ^4.0.3
+
+  '@csstools/css-tokenizer@4.0.3':
+    resolution: {integrity: sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA==}
+    engines: {node: '>=20.19.0'}
+
+  '@csstools/postcss-cascade-layers@6.0.2':
+    resolution: {integrity: sha512-oquOebjbbW8QsAdj8NnwQKoIk5PoPjglXgHlP2m8zKbtde1TQJ9JdvzzPA3pedpgNPejOU5J+42g5rbHwVYdYw==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      postcss: ^8.4
+
+  '@csstools/postcss-oklab-function@5.0.18':
+    resolution: {integrity: sha512-0zydXhh1dsUnFn7LGqspvrng2JzxPp7NMEYjTCd02qjVM+kDcojhkd7aB51lAL9VTAoOPskIbe6qTyCLYdnwMA==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      postcss: ^8.4
+
+  '@csstools/postcss-progressive-custom-properties@5.1.6':
+    resolution: {integrity: sha512-rnRnjwZuqwBi6ikWD7T4zQhyIzCxx02Epfim5ul0oZBG7laKlEl0qGzQIn9BRrTWpSoRvbo83CcUn4gh5wqaCw==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      postcss: ^8.4
+
+  '@csstools/selector-specificity@6.0.2':
+    resolution: {integrity: sha512-ffOUKIXhhCWGM42J4ReWId5lJufP4zhyMjO2SFSLS6SLIUZVc0JmyDIBATERayDUos+Ph3+xW6ySRZCezoe8Hw==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      postcss-selector-parser: ^7.2.1
+
+  '@csstools/utilities@3.0.0':
+    resolution: {integrity: sha512-etDqA/4jYvOGBM6yfKCOsEXfH96BKztZdgGmGqKi2xHnDe0ILIBraRspwgYatJH9JsCZ5HCGoCst8w18EKOAdg==}
+    engines: {node: '>=20.19.0'}
+    peerDependencies:
+      postcss: ^8.4
 
   '@es-joy/jsdoccomment@0.86.0':
     resolution: {integrity: sha512-ukZmRQ81WiTpDWO6D/cTBM7XbrNtutHKvAVnZN/8pldAwLoJArGOvkNyxPTBGsPjsoaQBJxlH+tE2TNA/92Qgw==}
@@ -1954,6 +2018,10 @@ packages:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
     engines: {node: '>= 0.4'}
 
+  postcss-selector-parser@7.2.1:
+    resolution: {integrity: sha512-GwxlMgTTXwIom+ebC7an3k6RaJDwklRQQnfiXsLPGicu8FYV/k/+1/9YY2OU2+r938H2t4X0TDxoif+HP2rjzQ==}
+    engines: {node: '>=4'}
+
   postcss-value-parser@4.2.0:
     resolution: {integrity: sha512-1NNCs6uurfkVbeXG4S8JFT9t19m45ICnif8zWLd5oPSZ50QnwMfK+H3jv408d4jw/7Bttv5axS5IiHoLaVNHeQ==}
 
@@ -2226,6 +2294,9 @@ packages:
 
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
+
+  util-deprecate@1.0.2:
+    resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
 
   vite-node@2.1.8:
     resolution: {integrity: sha512-uPAwSr57kYjAUux+8E2j0q0Fxpn8M9VoyfGiRI8Kfktz9NcYMCenwY5RnZxnF1WTu3TGiYipirIzacLL3VVGFg==}
@@ -2554,6 +2625,55 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
+
+  '@csstools/color-helpers@6.1.3': {}
+
+  '@csstools/css-calc@3.4.5(@csstools/css-parser-algorithms@4.0.4(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)':
+    dependencies:
+      '@csstools/css-parser-algorithms': 4.0.4(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-tokenizer': 4.0.3
+
+  '@csstools/css-color-parser@4.2.9(@csstools/css-parser-algorithms@4.0.4(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)':
+    dependencies:
+      '@csstools/color-helpers': 6.1.3
+      '@csstools/css-calc': 3.4.5(@csstools/css-parser-algorithms@4.0.4(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-parser-algorithms': 4.0.4(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-tokenizer': 4.0.3
+
+  '@csstools/css-parser-algorithms@4.0.4(@csstools/css-tokenizer@4.0.3)':
+    dependencies:
+      '@csstools/css-tokenizer': 4.0.3
+
+  '@csstools/css-tokenizer@4.0.3': {}
+
+  '@csstools/postcss-cascade-layers@6.0.2(postcss@8.5.19)':
+    dependencies:
+      '@csstools/selector-specificity': 6.0.2(postcss-selector-parser@7.2.1)
+      postcss: 8.5.19
+      postcss-selector-parser: 7.2.1
+
+  '@csstools/postcss-oklab-function@5.0.18(postcss@8.5.19)':
+    dependencies:
+      '@csstools/css-color-parser': 4.2.9(@csstools/css-parser-algorithms@4.0.4(@csstools/css-tokenizer@4.0.3))(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-parser-algorithms': 4.0.4(@csstools/css-tokenizer@4.0.3)
+      '@csstools/css-tokenizer': 4.0.3
+      '@csstools/postcss-progressive-custom-properties': 5.1.6(postcss@8.5.19)
+      '@csstools/utilities': 3.0.0(postcss@8.5.19)
+      postcss: 8.5.19
+
+  '@csstools/postcss-progressive-custom-properties@5.1.6(postcss@8.5.19)':
+    dependencies:
+      postcss: 8.5.19
+      postcss-selector-parser: 7.2.1
+      postcss-value-parser: 4.2.0
+
+  '@csstools/selector-specificity@6.0.2(postcss-selector-parser@7.2.1)':
+    dependencies:
+      postcss-selector-parser: 7.2.1
+
+  '@csstools/utilities@3.0.0(postcss@8.5.19)':
+    dependencies:
+      postcss: 8.5.19
 
   '@es-joy/jsdoccomment@0.86.0':
     dependencies:
@@ -4207,6 +4327,10 @@ snapshots:
 
   possible-typed-array-names@1.1.0: {}
 
+  postcss-selector-parser@7.2.1:
+    dependencies:
+      util-deprecate: 1.0.2
+
   postcss-value-parser@4.2.0: {}
 
   postcss@8.5.19:
@@ -4490,6 +4614,8 @@ snapshots:
   uri-js@4.4.1:
     dependencies:
       punycode: 2.3.1
+
+  util-deprecate@1.0.2: {}
 
   vite-node@2.1.8(@types/node@24.13.3)(lightningcss@1.32.0)(supports-color@7.2.0):
     dependencies:

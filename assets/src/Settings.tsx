@@ -13,10 +13,10 @@ import { isPerfDebugEnabled, isWebViewRuntime, logPerf } from "./utils/logger";
 import { CheckIconComponent, ResetIcon, SettingsIcon, BackupIcon, PhotoIconComponent } from "./utils/icons";
 import { loadAudioPreferences, normalizeAudioPreferences, saveAudioPreferences, DEFAULT_AUDIO_PREFERENCES } from "./utils/audio";
 import { STORAGE_KEYS } from "./utils/constants";
+import { capabilities } from "./utils/platformApi";
 import { applyTheme, applyLightStyle } from "./hooks/useAppSettings";
 
 interface SettingsPageProps {
-  onBackClick?: () => void;
   wallpaper?: string;
   onWallpaperChange?: (wallpaper: string) => void;
 }
@@ -107,7 +107,6 @@ const DEFAULT_CONFIG: SettingsConfig = {
 };
 
 export const SettingsPage: FunctionalComponent<SettingsPageProps> = ({
-  onBackClick,
   wallpaper,
   onWallpaperChange,
 }) => {
@@ -429,6 +428,8 @@ export const SettingsPage: FunctionalComponent<SettingsPageProps> = ({
     };
   }, [activeTab]);
 
+  const tabs = TABS.filter((tab) => tab.id !== "gallery" || capabilities.wallpaper);
+
   return (
     <div
       className={`flex flex-col flex-1 text-base-content transition-colors duration-300 overflow-hidden bg-transparent ${
@@ -441,13 +442,11 @@ export const SettingsPage: FunctionalComponent<SettingsPageProps> = ({
       >
         <Header
           title={t("common.settings_title")}
-          showBack={true}
-          onBackClick={onBackClick}
           showSettings={false}
         />
 
         <TabPanel
-          tabs={TABS.map((tab) => ({ ...tab, label: t(tab.labelKey) }))}
+          tabs={tabs.map((tab) => ({ ...tab, label: t(tab.labelKey) }))}
           activeTab={activeTab}
           onTabChange={handleTabChange}
           isAnimated={animationsEnabled}
@@ -472,7 +471,7 @@ export const SettingsPage: FunctionalComponent<SettingsPageProps> = ({
               }}
             />
           )}
-          {activeTab === "gallery" && <GalleryContent />}
+          {activeTab === "gallery" && capabilities.wallpaper && <GalleryContent />}
         </TabPanel>
 
         <div

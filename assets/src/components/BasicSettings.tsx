@@ -6,6 +6,7 @@
 import { SettingItem } from "./SettingItem";
 import { SelectInput } from "./SelectInput";
 import { t } from "../utils/i18n";
+import { capabilities } from "../utils/platformApi";
 import { setPerfDebugEnabled } from "../utils/logger";
 import { useState, useEffect } from "preact/hooks";
 
@@ -155,6 +156,7 @@ export const BasicSettings = ({ config, onChange, isAnimated = true, onWallpaper
       className={`space-y-4 sm:space-y-6`}
       style={isAnimated ? { animationDelay: "0.3s", animationFillMode: "both" } : undefined}
     >
+      {capabilities.wallpaper && (
       <div className="form-control mb-6">
         <label className="label">
           <span className="label-text">{t("modal.wallpaper")}</span>
@@ -171,6 +173,8 @@ export const BasicSettings = ({ config, onChange, isAnimated = true, onWallpaper
           <span className="text-[var(--my-on-surface-variant)] font-medium">{t("modal.select_wallpaper")}</span>
         </button>
       </div>
+      )}
+
 
       <SettingItem label={t("settings.basic.timezone")}>
         <SelectInput

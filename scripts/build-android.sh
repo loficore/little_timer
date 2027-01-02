@@ -27,7 +27,11 @@ if [ "$PACKAGE_ONLY" = "false" ]; then
     echo "--- Frontend ---"
     cd assets
     pnpm install
-    pnpm run build
+    # ANDROID_COMPAT=1：把 Tailwind v4 / daisyUI 5 的现代 CSS 语法降级到 Chrome 92
+    # （@layer 展平 / oklch→rgb / 去 :has() / dvh→vh）。Android 设备的 WebView 可能停在
+    # 华为 EMUI 9 的 Huawei WebView 12.x（内核 Chrome 92），那里不认 @layer → 整页无样式。
+    # 详见 assets/postcss.android-compat.mjs；web / 桌面端不设该变量，保持现代 CSS。
+    ANDROID_COMPAT=1 pnpm run build
     cd ..
 
     # 同步到 Go embed 路径（index.html + fonts + audio + 可选 i18n）。
@@ -41,6 +45,11 @@ if [ "$PACKAGE_ONLY" = "false" ]; then
         sed -i 's|</head>|<script type="module" src="/wails/runtime.js"></script></head>|' \
             neo-src/cmd/server/assets/index.html
     fi
+
+    # 产物闸门：进 APK 的这份 index.html 不得含 Chrome 92 不认的语法
+    # （@layer / oklch / :has() / dvh / 未保护的 color-mix），
+    # 否则老 WebView 上整页无样式。详见 assets/postcss.android-compat.mjs。
+    node "$SCRIPT_DIR/check-android-css-compat.mjs" neo-src/cmd/server/assets/index.html
 fi
 
 # 复制 runtime.js 到 Android assets（需要 Wails 运行时）

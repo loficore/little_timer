@@ -36,4 +36,16 @@ test.describe("移动端底部导航布局", () => {
     );
     expect(flow, "底栏应使用自动列流，列数不写死").toBe("column");
   });
+
+  test("计时页主操作按钮位于视口下半区", async ({ page }) => {
+    const viewport = page.viewportSize();
+    if (viewport && viewport.width >= 1024) {
+      test.skip(true, "桌面端不校验移动端计时页布局");
+    }
+    await page.goto(baseURL);
+    await page.waitForLoadState("networkidle");
+    const box = await page.locator('[data-testid="timer-start"]').boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.y, "开始按钮应位于视口下半区").toBeGreaterThan(viewport!.height * 0.55);
+  });
 });

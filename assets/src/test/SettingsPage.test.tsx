@@ -2,6 +2,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/preact";
 import { SettingsPage } from "../Settings";
 
+const caps = vi.hoisted(() => ({ wallpaper: true }));
+vi.mock("../utils/platformApi", () => ({
+  get capabilities() {
+    return { timer: true, habits: true, backup: true, settings: true, credentials: true, tasks: true, wallpaper: caps.wallpaper };
+  },
+  isAndroid: false,
+  UnsupportedOnPlatformError: class extends Error {},
+}));
+
 vi.mock("../utils/apiClientSingleton", () => ({
   getAPIClient: vi.fn(() => ({
     getSettings: vi.fn().mockResolvedValue({
@@ -78,10 +87,10 @@ vi.mock("../utils/i18n", () => ({
 }));
 
 vi.mock("../components/Header", () => ({
-  Header: ({ title, onBackClick }: any) => (
+  Header: ({ title, showBack, onBackClick }: any) => (
     <div data-testid="header">
       <span data-testid="header-title">{title}</span>
-      <button onClick={onBackClick}>Back</button>
+      {showBack && <button onClick={onBackClick}>Back</button>}
     </div>
   ),
 }));
@@ -133,6 +142,16 @@ describe("SettingsPage", () => {
     expect(getByTestId("header")).toBeTruthy();
   });
 
+  it("wallpaper 能力关闭时不渲染壁纸图库 tab", () => {
+    caps.wallpaper = false;
+    try {
+      render(<SettingsPage />);
+      expect(screen.queryByTestId("tab-gallery")).toBeNull();
+    } finally {
+      caps.wallpaper = true;
+    }
+  });
+
   it("应该显示 Header", () => {
     render(<SettingsPage />);
     expect(screen.getByTestId("header")).toBeTruthy();
@@ -149,16 +168,9 @@ describe("SettingsPage", () => {
     expect(screen.queryByTestId("tab-stopwatch")).toBeNull();
   });
 
-  it("点击返回按钮应该调用 onBackClick", async () => {
-    const onBackClick = vi.fn();
-    render(<SettingsPage onBackClick={onBackClick} />);
-
-    await waitFor(() => {
-      const backButton = screen.getByText("Back");
-      fireEvent.click(backButton);
-    });
-
-    expect(onBackClick).toHaveBeenCalled();
+  it("设置页不再渲染返回按钮（由全局导航承担）", () => {
+    render(<SettingsPage />);
+    expect(screen.queryByRole("button", { name: /^(back|返回)$/i })).toBeNull();
   });
 
   it("应该渲染基本设置", async () => {

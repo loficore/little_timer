@@ -14,10 +14,11 @@
 // HTTP server 已在后台 goroutine 中运行（由 cmd/server 启动）—— 本包
 // 只负责窗口。用户关闭窗口时 Run() 返回，main.go 随即停止 HTTP server。
 //
-// GTK 检测：Linux 上缺少 GTK/webkit 时，Go 绑定会让 `webview.New()`
-// 抛出运行时错误。我们用它包装出带安装提示的错误，而不是在启动时调用
-// `pkg-config` —— 对 99% 已装好依赖的用户来说，pkg-config 探测会拖慢
-// 每次启动。
+// GTK 检测：Linux 上缺 GTK/webkit 开发包时 `-tags webview` 在构建期就被
+// pkg-config 拦下；而「库装好了但运行时没有显示」时 vendored 绑定拿到的
+// 原生句柄为 nil，库没有提供安全的探针（Window() 会解引用空句柄崩溃）。
+// 因此本包不做 pkg-config 探测（会拖慢每次启动），只挡住最常见的无显示
+// 环境（Linux 上 DISPLAY 与 WAYLAND_DISPLAY 均未设置）。
 //
 // Build tags：
 //
@@ -46,12 +47,18 @@ const (
 	DefaultHeight = 600
 )
 
-// Run 打开 webview 窗口，导航到 appURL，并阻塞直到用户关闭窗口。
-// 返回底层实现的错误 —— 最常见的是：
-//
-//   - "webview support not compiled in" —— 构建时未加 `-tags webview`
-//   - "missing GTK/webkit" —— 加了 tag 但系统缺少 CGO 依赖
+// Run 打开 webview 窗口，导航到编译期 appURL，并阻塞直到用户关闭窗口。
+// 不安装信号处理 —— 信号语义由调用方负责。返回底层实现的错误 ——
+// 最常见的是构建时未加 `-tags webview` 的 "webview support not compiled in"。
 func Run() error { return run() }
+
+// RunURL 打开一个 webview 窗口导航到 url，阻塞直到用户关闭窗口或收到
+// 终止信号（非 Windows：SIGINT/SIGTERM；Windows：Ctrl+C / os.Interrupt），
+// 信号经 Dispatch 在主线程安全终止窗口主循环。Linux 上收到 SIGUSR2 时经
+// Dispatch 在主线程调 gtk_window_present 把已有窗口带到前台（核心进程
+// Activate() 的激活请求）。窗口关闭即返回 nil —— 窗口进程随后退出，
+// 渲染进程随之释放。
+func RunURL(url string) error { return runURL(url) }
 
 // CheckLinuxDeps 是 Linux 上的尽力而为的预检查。非 Linux 平台返回
 // (true, "")。我们不在启动时调用 pkg-config（webview.New() 的运行时

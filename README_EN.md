@@ -86,6 +86,8 @@ go run ./cmd/server serve --http-only
 
 Use `just go-dev-webview` when you need a desktop WebView window. Linux WebView mode uses the system WebKitGTK: `webkit2gtk-4.0` on EL8/EL9, `webkit2gtk-4.1` on Ubuntu 22.04+ / Debian 12+. Source builds link 4.0 by default; on 4.1-only machines set `WEBVIEW_TAGS=webview,webkit41` in `justfile.local`. Packages are split accordingly.
 
+The Linux package's desktop entry (Little Timer in the application menu) starts the desktop form by default: the core stays in the tray and opens the `little-timer-ui` window. Closing the window leaves the app running in the tray; reopen the window, enter lightweight mode, or quit from the tray menu, or run `little-timer stop`. The entry's “Open in Browser” action uses the system browser against an HTTP-only server. On desktops without a tray host, the core keeps running and clicking the icon again brings the window back.
+
 ### Android
 
 ⚠️ **Current Status**: An experimental Wails-based Android build script is available, but it requires a local Android SDK, NDK, and Gradle setup. Android release support is not complete. Use `just apk` to build a debug APK, or `just apk-package` to run only the Gradle packaging step.

@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"little-timer/internal/app"
+	"little-timer/internal/instance"
 	"little-timer/internal/mcp"
 )
 
@@ -32,6 +33,7 @@ import (
 // PersistentFlags 填充。
 type ServeOptions struct {
 	HTTPOnly   bool
+	NoTray     bool // 不创建托盘图标（webview 形态默认创建；http-only 本就不建）
 	Host       string
 	Port       int
 	DBPath     string
@@ -44,6 +46,19 @@ type ServeOptions struct {
 // 一无所知 —— 只负责解析 flag 并调用它。main.go 提供真实实现；测试可传入
 // 记录 options 的桩。
 type ServeFunc func(*ServeOptions) error
+
+// UIFunc 是 ui 子命令的回调：打开一个指向给定 URL 的窗口并阻塞到窗口关闭。
+type UIFunc func(url string) error
+
+// StopFunc 是 stop 子命令的回调：读实例文件并请求已运行实例退出。
+type StopFunc func(instancePath string) error
+
+// Hooks 是 CLI 回调集合；nil 的字段对应的子命令返回「未接线」错误。
+type Hooks struct {
+	Serve ServeFunc
+	UI    UIFunc
+	Stop  StopFunc
+}
 
 // DefaultPort 是默认的 HTTP 监听端口。
 const DefaultPort = 8080
@@ -81,8 +96,9 @@ func defaultHTTPOnly() bool {
 
 // NewRootCmd 构建完整命令树，并把 serve flags 注册为根命令的
 // PersistentFlags。用户调用 serve 时（显式子命令或隐式根 RunE）都会执行
-// `serveFn`。只关心解析的测试可传 nil。
-func NewRootCmd(serveFn ServeFunc) *cobra.Command {
+// `h.Serve`。只关心解析的测试可传零值 Hooks{}。
+func NewRootCmd(h Hooks) *cobra.Command {
+	serveFn := h.Serve
 	opts := &ServeOptions{
 		HTTPOnly:   defaultHTTPOnly(),
 		Host:       DefaultHost,
@@ -118,6 +134,8 @@ func NewRootCmd(serveFn ServeFunc) *cobra.Command {
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newBackupCmd())
 	root.AddCommand(newMCPCmd(mcp.RunStdioProxy))
+	root.AddCommand(newUICmd(h.UI))
+	root.AddCommand(newStopCmd(opts, h.Stop))
 
 	return root
 }
@@ -131,6 +149,8 @@ func addServeFlags(cmd *cobra.Command, opts *ServeOptions) {
 		"Run HTTP server only (skip webview window)")
 	cmd.PersistentFlags().Bool("webview", !opts.HTTPOnly,
 		"Run with webview window (opposite of --http-only; mutually exclusive with --http-only)")
+	cmd.PersistentFlags().BoolVar(&opts.NoTray, "no-tray", opts.NoTray,
+		"Do not create the tray icon in webview mode (webview builds a tray by default)")
 	cmd.PersistentFlags().StringVar(&opts.Host, "host", opts.Host,
 		"HTTP bind address (default 127.0.0.1; use 0.0.0.0 to listen on all interfaces)")
 	cmd.PersistentFlags().IntVar(&opts.Port, "port", opts.Port,
@@ -166,8 +186,8 @@ func resolveHTTPOnly(cmd *cobra.Command, opts *ServeOptions) error {
 // 然后交给调用方提供的回调。回调为 nil（测试模式）时只打印摘要并干净退出。
 func invokeServe(fn ServeFunc, cmd *cobra.Command, opts *ServeOptions) error {
 	fmt.Fprintf(cmd.OutOrStdout(),
-		"serve: http-only=%v host=%q port=%d db-path=%q cors-origin=%q keystore=%q key-file=%q\n",
-		opts.HTTPOnly, opts.Host, opts.Port, opts.DBPath, opts.CORSOrigin, opts.Keystore, opts.KeyFile,
+		"serve: http-only=%v no-tray=%v host=%q port=%d db-path=%q cors-origin=%q keystore=%q key-file=%q\n",
+		opts.HTTPOnly, opts.NoTray, opts.Host, opts.Port, opts.DBPath, opts.CORSOrigin, opts.Keystore, opts.KeyFile,
 	)
 	if fn == nil {
 		return nil
@@ -200,6 +220,49 @@ func newServeCmd(opts *ServeOptions, fn ServeFunc) *cobra.Command {
 	}
 
 	return cmd
+}
+
+// ui —— 窗口进程子命令：打开指向 --url 的 webview 窗口并阻塞到关闭。
+//
+// 由核心进程以子进程方式拉起；窗口一关进程退出，渲染进程随之释放。
+
+func newUICmd(fn UIFunc) *cobra.Command {
+	var url string
+	cmd := &cobra.Command{
+		Use:   "ui",
+		Short: "Open the Little Timer window (webview) and block until it closes",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			// 先报「未接线」：没带 -tags webview 编译出的二进制，补 flag 也没用。
+			if fn == nil {
+				return fmt.Errorf("ui: webview support not compiled in — rebuild with `-tags webview`")
+			}
+			if url == "" {
+				return fmt.Errorf("ui: --url is required")
+			}
+			return fn(url)
+		},
+	}
+	cmd.Flags().StringVar(&url, "url", "", "URL to open in the window")
+	return cmd
+}
+
+// stop —— 请求已在运行的核心实例退出（无 flag）。
+//
+// 只做接线：从 --db-path（默认即 defaultDBPath()）推导出同目录的
+// instance.json，交给回调去读并调用 POST /control/stop。真正的 HTTP 调用
+// 由 cmd/server 组装时注入，本包不认识网络。
+
+func newStopCmd(opts *ServeOptions, fn StopFunc) *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "Ask a running Little Timer instance to quit",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if fn == nil {
+				return fmt.Errorf("stop: not wired")
+			}
+			return fn(instance.Path(opts.DBPath))
+		},
+	}
 }
 
 // version —— 打印 Version、BuildTime、GitCommit。

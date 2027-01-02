@@ -67,6 +67,8 @@ CC="zig cc" CGO_ENABLED=1 go run ./cmd/server serve --http-only
 
 需要桌面 WebView 窗口时，使用 `just go-dev-webview`。Linux WebView 运行时依赖系统提供的 WebKitGTK：EL8/EL9 是 `webkit2gtk-4.0`，Ubuntu 22.04+ / Debian 12+ 是 `webkit2gtk-4.1`。源码构建默认链 4.0；只有 4.1 开发包的机器在 `justfile.local` 里设 `WEBVIEW_TAGS=webview,webkit41`。安装包已按此分变体，见下文「脚本构建与打包」。
 
+Linux 安装包的桌面入口（应用菜单里的 Little Timer）默认以桌面形态启动：核心常驻托盘并拉起 `little-timer-ui` 窗口。关闭窗口后应用仍留在托盘，可从托盘菜单重新打开界面、进入轻量模式或退出，也可以用 `little-timer stop` 退出。桌面入口的「在浏览器中打开」动作改用系统浏览器（HTTP-only 服务）；桌面环境没有托盘宿主时核心照常常驻，再点一次图标会把窗口唤回。
+
 ### Android
 
 ⚠️ **当前状态**：Android 有基于 Wails 的实验性构建脚本，但仍需要本地 Android SDK、NDK 和 Gradle 环境，不代表 Android 发布版支持已经完成。可使用 `just apk` 构建调试 APK，或使用 `just apk-package` 仅执行 Gradle 打包。

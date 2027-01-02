@@ -18,6 +18,11 @@ import (
 var publicPathSet = map[string]bool{
 	"/api/events":      true,
 	"/api/auth/status": true,
+	// /control/* 是核心进程自身的控制面（单实例探测 / 唤醒窗口 / 退出），
+	// 用实例 token 在 handler 内独立鉴权，不走应用级 auth。
+	"/control/ping":        true,
+	"/control/show-window": true,
+	"/control/stop":        true,
 }
 
 // isPublic 报告请求路径是否绕过鉴权（精确匹配）。

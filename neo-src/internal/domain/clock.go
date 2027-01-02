@@ -75,6 +75,7 @@ func (c *CountdownState) Tick(deltaMs int64) {
 				}
 				if c.LoopRemaining == 0 {
 					c.LoopCompleted = true
+					c.freezeElapsedAtFinish()
 					return
 				}
 			}
@@ -88,7 +89,19 @@ func (c *CountdownState) Tick(deltaMs int64) {
 				c.IsFinished = false
 				c.RemainingMs = int64(c.DurationMs)
 			}
+			return
 		}
+
+		// 非循环倒计时自然走完，属于终局：冻结 elapsed，避免结束后继续涨。
+		c.freezeElapsedAtFinish()
+	}
+}
+
+// freezeElapsedAtFinish 在自然结束的瞬间把已用时间写进 ElapsedAtPause；
+// 未启动（StartTimeMs == 0）时不写。
+func (c *CountdownState) freezeElapsedAtFinish() {
+	if c.StartTimeMs != 0 {
+		c.ElapsedAtPause = NowMs() - c.StartTimeMs - c.PausedMs
 	}
 }
 
@@ -124,6 +137,10 @@ func (s *StopwatchState) Tick(deltaMs int64) {
 	if s.ElapsedMs >= s.MaxMs {
 		s.ElapsedMs = s.MaxMs
 		s.IsFinished = true
+		// 自然到达上限即终局：冻结 elapsed，与 UserFinishTimerEvent 路径一致。
+		if s.StartTimeMs != 0 {
+			s.ElapsedAtPause = NowMs() - s.StartTimeMs - s.PausedMs
+		}
 	}
 }
 
@@ -214,37 +231,95 @@ func (s *ClockState) GetLoopTotal() uint32 {
 	return s.Countdown.LoopCount
 }
 
-// GetElapsedSeconds 计算已用时间（整秒），按 `(now - start - paused) / 1000` 公式。
+// elapsedMs 返回当前已用毫秒；暂停或已结束时冻结在 ElapsedAtPause，
+// 未开始时为 0。
+func elapsedMs(startMs, pausedMs, elapsedAtPause int64, isPaused, isFinished bool) int64 {
+	if startMs == 0 {
+		return 0
+	}
+	if isPaused || isFinished {
+		return elapsedAtPause
+	}
+	return NowMs() - startMs - pausedMs
+}
+
+// GetElapsedSeconds 计算已用时间（整秒）。暂停或已结束时冻结在冻结点，
+// 未开始时为 0。
 func (s *ClockState) GetElapsedSeconds() int64 {
-	now := NowMs()
 	switch s.Mode {
 	case CountdownMode:
 		if s.Countdown == nil {
 			return 0
 		}
 		c := s.Countdown
-		return (now - c.StartTimeMs - c.PausedMs) / 1000
+		return elapsedMs(c.StartTimeMs, c.PausedMs, c.ElapsedAtPause, c.IsPaused, c.IsFinished) / 1000
 	case StopwatchMode:
 		if s.Stopwatch == nil {
 			return 0
 		}
 		w := s.Stopwatch
-		return (now - w.StartTimeMs - w.PausedMs) / 1000
+		return elapsedMs(w.StartTimeMs, w.PausedMs, w.ElapsedAtPause, w.IsPaused, w.IsFinished) / 1000
 	default:
 		return 0
 	}
 }
 
-// GetRemainingSeconds 计算倒计时的实时剩余秒数，正计时返回 0。
+// GetRemainingSeconds 计算倒计时的剩余秒数（暂停时用冻结的 elapsed 推导；
+// 已结束时返回 0），正计时返回 0。
+//
+// 注意：这个值只对第一轮准 —— elapsed 是墙钟口径，而循环的每一轮都会重置
+// RemainingMs 却不会重新锚定 StartTimeMs，因此第 2 轮起（以及休息阶段）
+// 推导出的 remaining 会小于 0；这里一律夹到 0，不再发布负数。
 func (s *ClockState) GetRemainingSeconds() int64 {
 	if s.Mode != CountdownMode || s.Countdown == nil {
 		return 0
 	}
-	now := NowMs()
 	c := s.Countdown
-	elapsedMs := now - c.StartTimeMs - c.PausedMs
-	remainingMs := int64(c.DurationMs) - elapsedMs
+	// 已结束（倒计时归零 / 循环跑完）：没有剩余时间。
+	if c.IsFinished {
+		return 0
+	}
+	remainingMs := int64(c.DurationMs) - elapsedMs(c.StartTimeMs, c.PausedMs, c.ElapsedAtPause, c.IsPaused, c.IsFinished)
+	if remainingMs < 0 {
+		remainingMs = 0
+	}
 	return remainingMs / 1000
+}
+
+// HasStarted 返回计时器是否已经启动过（未启动 / 复位后为 false）。
+func (s *ClockState) HasStarted() bool {
+	switch s.Mode {
+	case CountdownMode:
+		return s.Countdown != nil && s.Countdown.StartTimeMs != 0
+	case StopwatchMode:
+		return s.Stopwatch != nil && s.Stopwatch.StartTimeMs != 0
+	default:
+		return false
+	}
+}
+
+// GetWorkDurationSeconds 返回倒计时的工作时长（秒）。正计时始终返回 0。
+func (s *ClockState) GetWorkDurationSeconds() int64 {
+	if s.Mode != CountdownMode || s.Countdown == nil {
+		return 0
+	}
+	return int64(s.Countdown.DurationMs) / 1000
+}
+
+// GetRestDurationSeconds 返回倒计时的每轮休息时长（秒）。正计时始终返回 0。
+func (s *ClockState) GetRestDurationSeconds() int64 {
+	if s.Mode != CountdownMode || s.Countdown == nil {
+		return 0
+	}
+	return int64(s.Countdown.LoopIntervalSeconds)
+}
+
+// GetLoopCount 返回倒计时配置的循环总次数（0 表示无限）。正计时始终返回 0。
+func (s *ClockState) GetLoopCount() int {
+	if s.Mode != CountdownMode || s.Countdown == nil {
+		return 0
+	}
+	return int(s.Countdown.LoopCount)
 }
 
 // GetCurrentRound 返回循环倒计时的当前轮次。正计时始终返回 0。
@@ -483,13 +558,22 @@ func (m *ClockManager) handleEvent(event ClockEvent) {
 		}
 
 	case UserFinishTimerEvent:
+		// 结束会同时把 IsPaused 置真，因此这里和暂停一样先冻结 elapsed，
+		// 否则按暂停冻结语义，结束后的 GetElapsedSeconds 会读成旧值（0）。
+		now := NowMs()
 		switch m.state.Mode {
 		case CountdownMode:
 			c := m.state.Countdown
+			if !c.IsPaused && c.StartTimeMs != 0 {
+				c.ElapsedAtPause = now - c.StartTimeMs - c.PausedMs
+			}
 			c.IsPaused = true
 			c.IsFinished = true
 		case StopwatchMode:
 			w := m.state.Stopwatch
+			if !w.IsPaused && w.StartTimeMs != 0 {
+				w.ElapsedAtPause = now - w.StartTimeMs - w.PausedMs
+			}
 			w.IsPaused = true
 			w.IsFinished = true
 		}

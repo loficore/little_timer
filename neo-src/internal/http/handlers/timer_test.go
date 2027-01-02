@@ -134,6 +134,123 @@ func TestTimer_GetState_TimezonePresent(t *testing.T) {
 	}
 }
 
+// TestTimerState_HydrationFields 保证 GET /api/state 带上窗口重建后水合
+// 计时进度所需的字段。未启动时：started=false、is_paused=true，配置回退到
+// 内存时钟默认值；运行中：started=true、is_paused=false。
+func TestTimerState_HydrationFields(t *testing.T) {
+	a := newTestApp(t)
+	r := setupTestRouter(t, a)
+
+	getState := func() map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /api/state: code = %d, body = %s", w.Code, w.Body.String())
+		}
+		var got map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("response not JSON: %v", err)
+		}
+		return got
+	}
+
+	got := getState()
+
+	for _, key := range []string{"is_paused", "started", "work_duration", "rest_duration", "loop_count"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("missing key %q in state response", key)
+		}
+	}
+	// R1：/api/state 不再发布 remaining，前端按 elapsed + 配置自行推导。
+	if _, ok := got["remaining"]; ok {
+		t.Errorf("state response must not include %q", "remaining")
+	}
+
+	if started, ok := got["started"].(bool); !ok || started {
+		t.Errorf("started = %v, want false (未启动)", got["started"])
+	}
+	if paused, ok := got["is_paused"].(bool); !ok || !paused {
+		t.Errorf("is_paused = %v, want true (未启动)", got["is_paused"])
+	}
+	if wd, ok := got["work_duration"].(float64); !ok || wd != 1500 {
+		t.Errorf("work_duration = %v, want 1500 (无活动 session 时回退到内存时钟默认值)", got["work_duration"])
+	}
+
+	// 运行中态：started=true、is_paused=false。
+	a.Lock()
+	startTimerSessionLocked(t, a, nil, 1500)
+	a.Unlock()
+
+	got = getState()
+	if started, ok := got["started"].(bool); !ok || !started {
+		t.Errorf("started = %v, want true (运行中)", got["started"])
+	}
+	if paused, ok := got["is_paused"].(bool); !ok || paused {
+		t.Errorf("is_paused = %v, want false (运行中)", got["is_paused"])
+	}
+	if wd, ok := got["work_duration"].(float64); !ok || wd != 1500 {
+		t.Errorf("work_duration = %v, want 1500", got["work_duration"])
+	}
+}
+
+// TestTimerState_ConfigFromActiveSessionRow 验证 R2：水合的配置字段来自
+// 活动 timer_sessions 行，而不是内存时钟 —— Operations.Start 只把用户
+// 选择的时长/循环写进 DB 行，不更新内存时钟配置。
+func TestTimerState_ConfigFromActiveSessionRow(t *testing.T) {
+	a := newTestApp(t)
+	r := setupTestRouter(t, a)
+
+	// 内存时钟是默认的 25 分钟倒计时；这里启动 300s/60s/2 轮的正计时，
+	// 故意让行里的值与内存时钟配置不同。
+	body := bytes.NewBufferString(`{"mode":"stopwatch","work_duration":300,"rest_duration":60,"loop_count":2}`)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/start", body)
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/start: code = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	// 前提：内存时钟仍是默认倒计时 25 分钟，证明下面的返回值来自 DB 行。
+	if st := a.Clock.Update(); st.GetMode() != domain.CountdownMode || st.GetWorkDurationSeconds() != 1500 {
+		t.Fatalf("in-memory clock = mode %v work %d, want default countdown/1500",
+			st.GetMode(), st.GetWorkDurationSeconds())
+	}
+
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/state: code = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response not JSON: %v", err)
+	}
+
+	if got["mode"] != "stopwatch" {
+		t.Errorf("mode = %v, want stopwatch (from active session row)", got["mode"])
+	}
+	if wd, ok := got["work_duration"].(float64); !ok || wd != 300 {
+		t.Errorf("work_duration = %v, want 300 (from active session row)", got["work_duration"])
+	}
+	if rd, ok := got["rest_duration"].(float64); !ok || rd != 60 {
+		t.Errorf("rest_duration = %v, want 60 (from active session row)", got["rest_duration"])
+	}
+	if lc, ok := got["loop_count"].(float64); !ok || lc != 2 {
+		t.Errorf("loop_count = %v, want 2 (from active session row)", got["loop_count"])
+	}
+	if started, ok := got["started"].(bool); !ok || !started {
+		t.Errorf("started = %v, want true", got["started"])
+	}
+	if paused, ok := got["is_paused"].(bool); !ok || paused {
+		t.Errorf("is_paused = %v, want false", got["is_paused"])
+	}
+}
+
 func TestTimer_GetProgress_NoActiveSession(t *testing.T) {
 	a := newTestApp(t)
 	r := setupTestRouter(t, a)

@@ -15,15 +15,17 @@ Source5:        little-timer-96.png
 Source6:        little-timer-144.png
 Source7:        little-timer-192.png
 Source8:        LICENSE
+Source9:        little-timer-ui
 
 Recommends:     gnome-keyring
 Provides:       little-timer(webkit40) = %{version}-%{release}
 
 %description
 Little Timer is a local-first countdown/stopwatch application with habits,
-GTD tasks, daily planning and backups. This build links WebKitGTK 4.0
-(EL8/EL9). The desktop entry starts the HTTP server and opens the system
-browser; a WebView window is available as a separate desktop action.
+GTD tasks, daily planning and backups. This build ships the core server
+(little-timer) and the WebKitGTK 4.0 window binary (little-timer-ui).
+The desktop entry starts the HTTP server and opens the system browser;
+a WebView window is available as a separate desktop action.
 
 %prep
 
@@ -31,6 +33,7 @@ browser; a WebView window is available as a separate desktop action.
 
 %install
 install -Dm755 %{SOURCE0} %{buildroot}%{_bindir}/little-timer
+install -Dm755 %{SOURCE9} %{buildroot}%{_bindir}/little-timer-ui
 install -Dm755 %{SOURCE1} %{buildroot}%{_bindir}/little-timer-desktop
 install -Dm644 %{SOURCE2} %{buildroot}%{_datadir}/applications/little-timer.desktop
 install -Dm644 %{SOURCE8} %{buildroot}%{_licensedir}/%{name}/LICENSE
@@ -43,6 +46,7 @@ install -Dm644 %{SOURCE7} %{buildroot}%{_datadir}/icons/hicolor/192x192/apps/lit
 
 %files
 %{_bindir}/little-timer
+%{_bindir}/little-timer-ui
 %{_bindir}/little-timer-desktop
 %{_datadir}/applications/little-timer.desktop
 %{_datadir}/icons/hicolor/*/apps/little-timer.png

@@ -49,6 +49,14 @@ export CGO_ENABLED := "1"
 go-build:
         @cd {{go_src}} && go build -ldflags "-X little-timer/internal/app.Version={{app_version}}" -o bin/server ./cmd/server
 
+# 核心二进制：不带 webview tag，不链 GTK/WebKit（只链 libc）。
+go-build-core:
+        @cd {{go_src}} && go build -tags embed_ui -ldflags "-X little-timer/internal/app.Version={{app_version}}" -o bin/little-timer ./cmd/server
+
+# 窗口二进制：只负责开一个 webview 窗口，由核心按需拉起。
+go-build-ui:
+        @cd {{go_src}} && go build -tags "${WEBVIEW_TAGS:-{{webview_tags}}}" -o bin/little-timer-ui ./cmd/server
+
 go-test:
         @cd {{go_src}} && go test ./...
 
@@ -193,8 +201,11 @@ webview-headless:
         set -e
         {{ROOT}}/scripts/webview-headless.sh -- just go-dev-webview
 
-# WebView 生产形态（embed_ui）二进制，供 headless/内存测量使用。
+# WebView 生产形态二进制，供 headless/内存测量使用：
+# 核心（embed_ui，带内嵌前端）与窗口（little-timer-ui，独立子进程）两个都要，
+# 核心启动时在同目录找 little-timer-ui。
 webview-build: stage-ui
+        @cd {{go_src}} && go build -tags "${WEBVIEW_TAGS:-{{webview_tags}}}" -o bin/little-timer-ui ./cmd/server
         @cd {{go_src}} && go build -tags "${WEBVIEW_TAGS:-{{webview_tags}}},embed_ui" -o bin/server-webview ./cmd/server
 
 # 在无头 Mutter/Xvfb 里跑固定内存/CPU 场景，产物在 perf-out/memory-<时间戳>。

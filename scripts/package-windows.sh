@@ -50,12 +50,17 @@ cd "$ROOT"
 # 2) 同步到 Go embed 路径
 bash "$ROOT/scripts/stage-embedded-ui.sh"
 
-# 3) Go 构建（cgo + mingw；webview + embed_ui）
+# 3) Go 构建（cgo + mingw）—— 两个二进制：
+#    核心 LittleTimer.exe（embed_ui，不带 webview tag，不链 WebView2）
+#    窗口 LittleTimerUI.exe（webview，由核心按需拉起）
 mkdir -p "$ROOT/packaging/windows/build"
 cd "$ROOT/neo-src"
-CGO_ENABLED=1 go build -tags "webview,embed_ui" \
+CGO_ENABLED=1 go build -tags "embed_ui" \
     -ldflags "-s -w -X little-timer/internal/app.Version=$VERSION" \
     -o "$ROOT/packaging/windows/build/LittleTimer.exe" ./cmd/server
+CGO_ENABLED=1 go build -tags "webview" \
+    -ldflags "-s -w -X little-timer/internal/app.Version=$VERSION" \
+    -o "$ROOT/packaging/windows/build/LittleTimerUI.exe" ./cmd/server
 cd "$ROOT"
 
 # 4) 许可证 —— MUI 许可证页在**编译期**读它，必须在 makensis 之前就位
@@ -87,10 +92,10 @@ mkdir -p "$ROOT/dist"
 mv "$ROOT/packaging/windows/LittleTimer-setup.exe" \
     "$ROOT/dist/little-timer-$VERSION-windows-x86_64-setup.exe"
 
-# 8) 便携包（单文件 zip，省略安装步骤）
+# 8) 便携包（单文件 zip，省略安装步骤）—— 两个 exe 并列，缺一窗口起不来
 rm -f "$ROOT/dist/little-timer-$VERSION-windows-x86_64-portable.zip"
 powershell -NoProfile -Command \
-    "Compress-Archive -Path 'packaging/windows/build/LittleTimer.exe' -DestinationPath 'dist/little-timer-$VERSION-windows-x86_64-portable.zip'"
+    "Compress-Archive -Path 'packaging/windows/build/LittleTimer.exe','packaging/windows/build/LittleTimerUI.exe' -DestinationPath 'dist/little-timer-$VERSION-windows-x86_64-portable.zip'"
 
 # 9) 清理暂存
 rm -rf "$ROOT/packaging/windows/build" "$ROOT/packaging/windows/LICENSE.txt"

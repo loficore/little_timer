@@ -24,6 +24,16 @@ export interface TimerState {
   timezone: number;
   /** 关联的习惯 ID */
   habit_id?: number;
+  /** 是否暂停（未开始时也为 true） */
+  is_paused?: boolean;
+  /** 是否有已开始过的会话 */
+  started?: boolean;
+  /** 倒计时工作阶段时长（秒） */
+  work_duration?: number;
+  /** 循环休息时长（秒） */
+  rest_duration?: number;
+  /** 循环次数，0 = 不限 */
+  loop_count?: number;
 }
 
 /**

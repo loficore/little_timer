@@ -27,16 +27,25 @@ import (
 // `corsOrigin` 控制 Access-Control-Allow-Origin 响应头；
 // 开发环境传 "*"，生产环境传具体 origin。
 func NewRouter(a *app.App, corsOrigin string) *gin.Engine {
-	return newRouter(a, corsOrigin, nil)
+	return newRouter(a, corsOrigin, nil, nil, "")
 }
 
 // NewRouterWithUI 与 NewRouter 相同，但额外把 uiFS 作为前端静态资源根。
 // uiFS 为 nil 时退化为 NewRouter 的占位页行为。
 func NewRouterWithUI(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
-	return newRouter(a, corsOrigin, uiFS)
+	return newRouter(a, corsOrigin, uiFS, nil, "")
 }
 
-func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
+// NewRouterWithControl 在 NewRouterWithUI 的基础上挂上 /control/* 控制端点
+// （单实例发现 / 唤醒窗口 / 退出），鉴权用实例 token。
+//
+// ctl 为 nil 时端点返回 501（http-only 形态没有控制实现）；token 为空时
+// 所有 /control/* 请求都按 404 处理（不泄露端点存在性）。
+func NewRouterWithControl(a *app.App, corsOrigin string, uiFS fs.FS, ctl Control, token string) *gin.Engine {
+	return newRouter(a, corsOrigin, uiFS, ctl, token)
+}
+
+func newRouter(a *app.App, corsOrigin string, uiFS fs.FS, ctl Control, token string) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
@@ -77,6 +86,7 @@ func newRouter(a *app.App, corsOrigin string, uiFS fs.FS) *gin.Engine {
 	api.Use(middleware.RequireVersionForMutation())
 
 	registerRoot(r, uiFS)
+	registerControl(r, ctl, token)
 	registerVersion(api)
 	registerTimer(api)
 	registerHabits(api)

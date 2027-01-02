@@ -13,9 +13,10 @@ Categories=Utility;
 Keywords=timer;countdown;stopwatch;habit;focus;
 StartupNotify=true
 StartupWMClass=little-timer
-Actions=Webview;
+Actions=Browser;
 
-[Desktop Action Webview]
-Name=Open in WebView Window
-Name[zh_CN]=在 WebView 窗口中打开
-Exec=little-timer serve --webview
+[Desktop Action Browser]
+Name=Open in Browser
+Name[zh_CN]=在浏览器中打开
+Name[ja_JP]=ブラウザで開く
+Exec=little-timer-desktop --browser

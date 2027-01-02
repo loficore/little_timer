@@ -95,7 +95,7 @@ CI 断言两者指向同一 API 代，不一致即 fail。
 
 ## 包内容与桌面入口
 
-Linux 上 `defaultHTTPOnly()` 返回 true（`neo-src/internal/cli/args.go`），即不带 `--webview` 时只起 HTTP 服务。按 D6，默认桌面入口 `little-timer-desktop` 起 HTTP 服务后用 `xdg-open` 打开浏览器；webview 只放在 Desktop Action `Webview`（`Exec=little-timer serve --webview`），不默认起窗。
+Linux 上 `defaultHTTPOnly()` 返回 true（`neo-src/internal/cli/args.go`），即不带 `--webview` 时只起 HTTP 服务。默认桌面入口 `little-timer-desktop` 启动桌面形态：`little-timer serve --webview --port $PORT`，核心常驻托盘并拉起 `little-timer-ui` 窗口。关闭窗口后应用留在托盘，可从托盘菜单重新打开界面、进入轻量模式或退出，也可以用 `little-timer stop` 退出；第二次点击图标走核心的单实例探测，唤醒/激活已有窗口。浏览器形态保留为桌面入口的第二个动作 `Browser`（`Exec=little-timer-desktop --browser`）：起 HTTP-only 服务并用 `xdg-open` 打开系统浏览器。桌面环境没有托盘宿主（无 `StatusNotifierWatcher`）时核心照常常驻，用 `Browser` 动作或再点一次图标即可唤回窗口。
 
 其余约定：
 
@@ -141,6 +141,8 @@ Linux 凭据后端走 Secret Service（D-Bus），且**启动时检测不到密�
   **D6 选定:HTTP-only + 浏览器为默认形态,webview 为可选变体**。判定依据是[《WebKit 桌面形态剖析工具链》](webkit-profiling.md)的硬阈值——webview 交互帧时间 ≤ 同一页面在浏览器里交互帧时间的 2 倍。已测四组交互帧时间 215–382 ms（见「已知问题」7）对浏览器侧的主观流畅（空闲 rAF 32 ms）已是 6 倍以上差距;要推翻该判定,浏览器交互帧时间须落在 107–191 ms,与全部观察矛盾——浏览器侧 `[CAD]` 数字只会让分母更精确,不会翻转结论。（2026-10-31 复测部分推翻了这个论证前提:C 格 webview 交互帧实测 ~16 ms,见「已知问题」7 复测段——选定维持不变,但依据从「帧时间超阈值」改为「dmabuf 开关缺失即崩」的稳定性证据。）
   三种写法对应的包内容变化:选项 1（`Exec` 无条件注入开关）默认起窗、非 NVIDIA 用户无条件付共享内存上传的代价;选项 2（HTTP-only 为默认）`.desktop` 的 `Exec` **不带 `--webview`**——`defaultHTTPOnly()` 在 Linux 本就返回 true,约定见「包内容与桌面入口」节——点图标起服务、浏览器打开,webview 变体随包可用但不默认;选项 3（附检测脚本）与前者的包内容相同,多一份要维护的脚本与文档。NVIDIA + Wayland 白屏组合按选项 2 的口径写进「已知不支持」（「已知问题」6）;「启动时判定 Wayland + NVIDIA EGL 再决定是否关 dmabuf 路径」属后续增强,不进本轮包。
 
+  **2027-01-01 更新（轻量模式）**：Linux 默认桌面入口已改为桌面形态（核心常驻托盘 + 拉起 `little-timer-ui` 窗口，`little-timer-desktop` 调 `little-timer serve --webview`）；浏览器形态降级为桌面入口的 `Browser` 动作（`little-timer-desktop --browser`），见「包内容与桌面入口」节。`defaultHTTPOnly()` 仍返回 true，但 `little-timer-desktop` 作为桌面入口显式带 `--webview`；NVIDIA + Wayland 组合仍按「已知不支持」记录，用桌面入口的「在浏览器中打开」动作即可走 HTTP-only。
+
 ## 已知问题
 
 1. ~~发布通道给的 tar.gz 没有界面~~（**已解决，D5 embed**）。`just package` 现在先 `pnpm run build` 再走 `scripts/stage-embedded-ui.sh`，构建 `-tags embed_ui` 的 `bin/little-timer` 并打进 tar.gz；打包脚本出 rpm/deb 时额外带 `webview`。
@@ -164,7 +166,7 @@ Linux 凭据后端走 Secret Service（D-Bus），且**启动时检测不到密�
 5. [x] 一致性门禁跑通：`readelf -d` 的 NEEDED 与包元数据同代（rpm 4.0、deb 4.1）；`dpkg-shlibdeps` 生成的 Depends 也含 4.1。
 6. [ ] KDE Plasma（Fedora_Jiaolong 环境）下桌面入口图标、`StartupWMClass` 与窗口分类正常。Xvfb 下已确认 `WM_CLASS` 为 `"little-timer", "Little-timer"`、`WM_NAME` 为 `Little Timer`，与 `StartupWMClass=little-timer` 匹配；真实 KDE 桌面待验。
 7. [x] 无密钥服务的机器上首启**按预期报错退出并给出启动 daemon 的命令**（exit 1）；装好 `gnome-keyring` 并解锁后，打包二进制能正常提供 UI 与凭据功能。
-8. [ ] NVIDIA + Wayland 真机（Fedora_Jiaolong）上确认 D6 口径：默认入口走 HTTP-only + 浏览器；webview 变体在该组合下按「已知不支持」记录，不承诺不白屏。
+8. [ ] NVIDIA + Wayland 真机（Fedora_Jiaolong）上确认 D6 口径：「在浏览器中打开」动作（`Browser`，HTTP-only + 浏览器）可用；默认桌面入口的 webview 窗口在该组合下按「已知不支持」记录，不承诺不白屏。
 
 ## 落地顺序
 

@@ -43,8 +43,8 @@ func TestInstallSignalTerminateDispatchesToMainThread(t *testing.T) {
 	}
 }
 
-// TestInstallSignalPresentActivatesWindow 钉住 SIGUSR1 → 激活窗口路径：
-// 收到 SIGUSR1 时把「把窗口带到前台」经 Dispatch 排到主线程，不终止窗口
+// TestInstallSignalPresentActivatesWindow 钉住 SIGUSR2 → 激活窗口路径：
+// 收到 SIGUSR2 时把「把窗口带到前台」经 Dispatch 排到主线程，不终止窗口
 // 主循环；之后的 SIGTERM 仍然正常终止窗口。
 func TestInstallSignalPresentActivatesWindow(t *testing.T) {
 	f := &fakeWindow{}
@@ -58,13 +58,13 @@ func TestInstallSignalPresentActivatesWindow(t *testing.T) {
 	stop := installSignalTerminate(f)
 	defer stop()
 
-	if err := syscall.Kill(os.Getpid(), syscall.SIGUSR1); err != nil {
-		t.Fatalf("kill self with SIGUSR1: %v", err)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGUSR2); err != nil {
+		t.Fatalf("kill self with SIGUSR2: %v", err)
 	}
 	waitForDispatches(t, f, 1)
 
 	if _, terminated, _ := f.state(); terminated {
-		t.Fatal("SIGUSR1 不应终止窗口主循环")
+		t.Fatal("SIGUSR2 不应终止窗口主循环")
 	}
 	f.pump()
 	if presented != 1 {

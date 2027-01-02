@@ -54,7 +54,7 @@ func Run() error { return run() }
 
 // RunURL 打开一个 webview 窗口导航到 url，阻塞直到用户关闭窗口或收到
 // 终止信号（非 Windows：SIGINT/SIGTERM；Windows：Ctrl+C / os.Interrupt），
-// 信号经 Dispatch 在主线程安全终止窗口主循环。Linux 上收到 SIGUSR1 时经
+// 信号经 Dispatch 在主线程安全终止窗口主循环。Linux 上收到 SIGUSR2 时经
 // Dispatch 在主线程调 gtk_window_present 把已有窗口带到前台（核心进程
 // Activate() 的激活请求）。窗口关闭即返回 nil —— 窗口进程随后退出，
 // 渲染进程随之释放。

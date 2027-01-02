@@ -65,7 +65,7 @@ type process interface {
 	Wait() int
 	// Signal 请求进程结束（unix: SIGTERM；windows: Kill）。
 	Signal() error
-	// Activate 把已有窗口带到前台（unix: SIGUSR1；windows: FindWindowW +
+	// Activate 把已有窗口带到前台（unix: SIGUSR2；windows: FindWindowW +
 	// ShowWindow + SetForegroundWindow）。
 	Activate() error
 	// CloseWindow 请求窗口优雅关闭（unix: SIGTERM；windows: WM_CLOSE，
@@ -166,7 +166,7 @@ func (s *Supervisor) Stop() error {
 }
 
 // Activate 激活已有窗口：窗口在跑时把激活请求交给窗口进程（unix：给子进程
-// 发 SIGUSR1，窗口收到后 gtk_window_present；windows：FindWindowW +
+// 发 SIGUSR2，窗口收到后 gtk_window_present；windows：FindWindowW +
 // ShowWindow(SW_RESTORE) + SetForegroundWindow）。
 //
 // 没有窗口进程在跑时返回 ErrNoWindow —— 调用方据此转去 Start()。

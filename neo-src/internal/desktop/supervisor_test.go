@@ -245,7 +245,7 @@ func TestStopSignalsRunningWindow(t *testing.T) {
 }
 
 // TestActivateForwardsToRunningWindow 确认窗口在跑时 Activate 把激活请求
-// 转发给窗口进程句柄（unix: SIGUSR1；windows: FindWindowW 路径）；没有
+// 转发给窗口进程句柄（unix: SIGUSR2；windows: FindWindowW 路径）；没有
 // 窗口时返回 ErrNoWindow，让调用方转去 Start()。
 func TestActivateForwardsToRunningWindow(t *testing.T) {
 	fake := &fakeSpawner{}
